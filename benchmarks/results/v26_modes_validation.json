@@ -1,0 +1,223 @@
+{
+  "generated": "2026-12-17T11:09:23+00:00",
+  "version": "2.5.0",
+  "apply_vcep": {
+    "n_classifications": 6310,
+    "n_panels": 48,
+    "n_genes": 133,
+    "criteria": {
+      "PP3": {
+        "generic": {
+          "evaluated": 5153,
+          "panel_met": 3098,
+          "positive_agreement": 0.8964,
+          "negative_agreement": 0.7796,
+          "ppv": 0.8598
+        },
+        "apply_vcep": {
+          "evaluated": 5153,
+          "panel_met": 3098,
+          "positive_agreement": 0.9303,
+          "negative_agreement": 0.8939,
+          "ppv": 0.9297
+        }
+      },
+      "BP4": {
+        "generic": {
+          "evaluated": 3134,
+          "panel_met": 1011,
+          "positive_agreement": 0.7666,
+          "negative_agreement": 0.8121,
+          "ppv": 0.6601
+        },
+        "apply_vcep": {
+          "evaluated": 3134,
+          "panel_met": 1011,
+          "positive_agreement": 0.8863,
+          "negative_agreement": 0.9011,
+          "ppv": 0.8101
+        }
+      },
+      "PM2": {
+        "generic": {
+          "evaluated": 5345,
+          "panel_met": 4148,
+          "positive_agreement": 0.4826,
+          "negative_agreement": 0.9916,
+          "ppv": 0.995
+        },
+        "apply_vcep": {
+          "evaluated": 5345,
+          "panel_met": 4148,
+          "positive_agreement": 0.717,
+          "negative_agreement": 0.8354,
+          "ppv": 0.9379
+        }
+      },
+      "BA1": {
+        "generic": {
+          "evaluated": 2758,
+          "panel_met": 458,
+          "positive_agreement": 0.2118,
+          "negative_agreement": 1.0,
+          "ppv": 1.0
+        },
+        "apply_vcep": {
+          "evaluated": 2758,
+          "panel_met": 458,
+          "positive_agreement": 0.3231,
+          "negative_agreement": 0.9935,
+          "ppv": 0.908
+        }
+      }
+    },
+    "strength_agreement": {
+      "evaluated_n": 5656,
+      "generic_exact": 0.236,
+      "apply_vcep_exact": 0.7829,
+      "generic_kappa_linear": 0.3137,
+      "apply_vcep_kappa_linear": 0.7597,
+      "panel_pp3_met_n": 3098,
+      "panel_pp3_met_generic_exact": 0.1685,
+      "panel_pp3_met_apply_vcep_exact": 0.8173
+    },
+    "class_shifts_on_rebuilt": {
+      "rebuilt_n": 5925,
+      "generic": {
+        "Benign -> Likely Benign": 9,
+        "Likely Benign -> Benign": 95,
+        "Likely Benign -> Uncertain Significance": 13,
+        "Likely Pathogenic -> Pathogenic": 446,
+        "Likely Pathogenic -> Uncertain Significance": 59,
+        "Pathogenic -> Likely Pathogenic": 38,
+        "Uncertain Significance -> Likely Benign": 309,
+        "Uncertain Significance -> Likely Pathogenic": 425
+      },
+      "apply_vcep": {
+        "Benign -> Likely Benign": 3,
+        "Likely Benign -> Benign": 5,
+        "Likely Benign -> Uncertain Significance": 6,
+        "Likely Pathogenic -> Pathogenic": 93,
+        "Likely Pathogenic -> Uncertain Significance": 35,
+        "Pathogenic -> Likely Pathogenic": 26,
+        "Uncertain Significance -> Likely Benign": 60,
+        "Uncertain Significance -> Likely Pathogenic": 65
+      }
+    }
+  },
+  "open_licence": {
+    "clinvar_held_out": {
+      "all": {
+        "full_v25": {
+          "n": 1972,
+          "coverage_score": 0.9985,
+          "auc": 0.9853,
+          "sensitivity": 0.9254,
+          "specificity": 0.8682,
+          "benign_called_damaging": 0.0372,
+          "pathogenic_called_benign": 0.0164,
+          "decisive_coverage": 0.9234,
+          "decisive_accuracy": 0.9709
+        },
+        "open_licence": {
+          "n": 1972,
+          "coverage_score": 0.9868,
+          "auc": 0.9635,
+          "sensitivity": 0.8241,
+          "specificity": 0.8823,
+          "benign_called_damaging": 0.0553,
+          "pathogenic_called_benign": 0.0798,
+          "decisive_coverage": 0.9209,
+          "decisive_accuracy": 0.9268
+        }
+      },
+      "rare": {
+        "full_v25": {
+          "n": 1163,
+          "coverage_score": 1.0,
+          "auc": 0.9742,
+          "sensitivity": 0.9274,
+          "specificity": 0.799,
+          "benign_called_damaging": 0.0603,
+          "pathogenic_called_benign": 0.0156,
+          "decisive_coverage": 0.9286,
+          "decisive_accuracy": 0.975
+        },
+        "open_licence": {
+          "n": 1163,
+          "coverage_score": 0.9931,
+          "auc": 0.9526,
+          "sensitivity": 0.8268,
+          "specificity": 0.8492,
+          "benign_called_damaging": 0.0854,
+          "pathogenic_called_benign": 0.0788,
+          "decisive_coverage": 0.9106,
+          "decisive_accuracy": 0.9122
+        }
+      },
+      "since_2024": {
+        "full_v25": {
+          "n": 1542,
+          "coverage_score": 0.9987,
+          "auc": 0.9837,
+          "sensitivity": 0.9198,
+          "specificity": 0.8726,
+          "benign_called_damaging": 0.0377,
+          "pathogenic_called_benign": 0.0194,
+          "decisive_coverage": 0.9248,
+          "decisive_accuracy": 0.9691
+        },
+        "open_licence": {
+          "n": 1542,
+          "coverage_score": 0.989,
+          "auc": 0.9617,
+          "sensitivity": 0.8072,
+          "specificity": 0.8973,
+          "benign_called_damaging": 0.0533,
+          "pathogenic_called_benign": 0.088,
+          "decisive_coverage": 0.9228,
+          "decisive_accuracy": 0.9234
+        }
+      }
+    },
+    "proteingym_spearman": {
+      "full_v25": 0.4618,
+      "open_licence_alphamissense": 0.4528,
+      "revel": 0.4192,
+      "metarnn": 0.4308
+    },
+    "erepo_auc": {
+      "full_v25": 0.9606,
+      "open_licence_alphamissense": 0.9344,
+      "revel": 0.9525
+    }
+  },
+  "splicing_safety": {
+    "clinvar_held_out": {
+      "n_protected_ge_02": 19,
+      "pathogenic_ge_02": 6,
+      "benign_ge_02": 13,
+      "n_elevated_ge_05": 9,
+      "pathogenic_ge_05": 4,
+      "benign_ge_05": 5
+    },
+    "erepo_panels": {
+      "n_protected_ge_02": 36,
+      "by_panel_class_ge_02": {
+        "Uncertain Significance": 9,
+        "Pathogenic": 8,
+        "Benign": 7,
+        "Likely Pathogenic": 6,
+        "Likely Benign": 6
+      },
+      "n_elevated_ge_05": 17,
+      "by_panel_class_ge_05": {
+        "Pathogenic": 7,
+        "Uncertain Significance": 4,
+        "Benign": 3,
+        "Likely Pathogenic": 2,
+        "Likely Benign": 1
+      }
+    }
+  }
+}
