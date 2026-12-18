@@ -505,7 +505,7 @@ def classify(row: Row, terms: set[str], *, open_licence: bool = False) -> tuple[
             kind = "canonical splice site"
         else:
             kind = "start codon lost"
-        basis = [x for x in (row.get("nmd"), row.get("_truncation")) if x]
+        basis = [x for x in (row.get("nmd"), row.get("_truncation"), row.get("_splice_skip")) if x]
         if kind == "truncating" and "escape" in str(row.get("nmd") or ""):
             plen, ppos = _num(row.get("protein_length")), _num(row.get("protein_position"))
             if plen and ppos and (plen - ppos + 1) / plen <= 0.10:
@@ -643,6 +643,7 @@ def _classify_by_vote(row: Row, dmg: list[str], ben: list[str], basis: str) -> t
     suffix = " (limited evidence: SIFT/PolyPhen only)" if limited else ""
     if n == 1 and not limited:
         label = "Likely damaging (single predictor)" if dmg else "Likely benign (single predictor)"
+        summary += "; single predictor only (low specificity without AlphaMissense/REVEL)"
     elif frac >= 0.7:
         label = "Likely damaging" + suffix
     elif frac <= 0.3:
@@ -1229,6 +1230,7 @@ def predict(
             ctx.data_versions.update(found.onco_data.versions)
         found.gnomad_need, found.gnomad_info = _check_gnomad(ctx, rows)
         found.uniprot, found.alphafold, found.alphafold_pdbs, found.protein_seqs = _fetch_protein_context(ctx, rows)
+        _fetch_germline_lof_structures(ctx, rows, found)
         sequences = _finish_rows(ctx, rows, found)
         return _result(ctx, parsed, rows, errors, sequences, found)
     finally:
@@ -1951,6 +1953,80 @@ def _fetch_protein_context(
     return uni, afd, pdbs, seqs
 
 
+def _fetch_germline_lof_structures(ctx: _Context, rows: list[Row], found: _Lookups) -> None:
+    """Fetch transcript exon structures for germline canonical-splice and penultimate-exon truncating variants.
+
+    Reuses ``found.onco_structures`` so no transcript is queried twice; skipped when offline or when both
+    ``protein_context`` and ``sequences`` are disabled (fast/minimal mode).
+    """
+    if not (ctx.net and (ctx.opt.protein_context or ctx.opt.sequences)):
+        return
+    need = set()
+    for r in rows:
+        tx = str(r.get("transcript") or "").split(".")[0]
+        if not tx or tx in found.onco_structures:
+            continue
+        terms = set(r.get("_terms") or ())
+        is_canon_splice = bool(terms & {"splice_donor_variant", "splice_acceptor_variant"}) and not (
+            terms & {"stop_gained", "frameshift_variant"}
+        )
+        is_penultimate = bool(terms & {"stop_gained", "frameshift_variant"}) and "penultimate" in str(
+            r.get("nmd") or ""
+        )
+        if is_canon_splice or is_penultimate:
+            need.add(tx)
+    if need:
+        found.onco_structures.update(onco.transcript_structures(ctx.http, ctx.cache, need, ctx.assembly, ctx.status))
+
+
+def _flag_same_codon_variants(rows: list[Row]) -> None:
+    """Warn when two distinct variants in the same run/sample alter the same codon (possible cis MNV/rescue).
+
+    In VCFs, adjacent SNVs in the same codon (such as BRAF V600K or in-cis rescue of a stop/frameshift) are
+    often emitted as separate records and annotated independently by VEP.
+    """
+    groups: dict[tuple[str, str, str, int], list[int]] = {}
+    for i, r in enumerate(rows):
+        pos = r.get("protein_position")
+        gene, tx = str(r.get("gene") or ""), str(r.get("transcript") or "")
+        if not (isinstance(pos, int) and pos > 0 and gene and tx):
+            continue
+        sample = str(r.get("sample") or "")
+        groups.setdefault((sample, gene, tx, pos), []).append(i)
+    for idxs in groups.values():
+        if len(idxs) < 2:
+            continue
+        # Only flag genuinely distinct genomic alleles (not duplicate rows of the same input allele)
+        distinct = {
+            (
+                str(rows[i].get("chrom") or ""),
+                rows[i].get("pos"),
+                str(rows[i].get("ref") or ""),
+                str(rows[i].get("alt") or ""),
+            )
+            for i in idxs
+        }
+        if len(distinct) < 2:
+            continue
+        for i in idxs:
+            others = [
+                str(rows[j].get("hgvsc") or rows[j].get("input") or "")
+                for j in idxs
+                if j != i
+                and (rows[j].get("pos"), rows[j].get("ref"), rows[j].get("alt"))
+                != (rows[i].get("pos"), rows[i].get("ref"), rows[i].get("alt"))
+            ]
+            if not others:
+                continue
+            shown = ", ".join(list(dict.fromkeys(o for o in others if o))[:3])
+            msg = (
+                f"another variant alters this same codon ({shown}): check phasing "
+                "(an in-cis MNV can change the amino acid or rescue a stop/frameshift)"
+            )
+            cur = rows[i].get("notes")
+            rows[i]["notes"] = f"{cur}; {msg}" if cur else msg
+
+
 def _finish_rows(ctx: _Context, rows: list[Row], found: _Lookups) -> dict[int, dict[str, str]]:
     """Add the protein context, the prediction and the ACMG evidence to each row; drop the private keys.
 
@@ -1976,6 +2052,7 @@ def _finish_rows(ctx: _Context, rows: list[Row], found: _Lookups) -> dict[int, d
         _add_protein_features(ctx, r, pos, pend, wt, notes, found)
         _add_verdict(ctx, i, r, terms, notes, found)
         r["notes"] = "; ".join(dict.fromkeys(notes)) or None
+    _flag_same_codon_variants(rows)
     return sequences
 
 
@@ -2062,8 +2139,26 @@ def _common_af(r: Row, common: float | None) -> float | None:
 
 def _add_verdict(ctx: _Context, i: int, r: Row, terms: set[str], notes: list[str], found: _Lookups) -> None:
     """Add the prediction, the ACMG evidence and the population frequency to row ``i``."""
+    tx_id = str(r.get("transcript") or "").split(".")[0]
+    structure = found.onco_structures.get(tx_id)
+    if structure is not None:
+        if terms & {"stop_gained", "frameshift_variant"} and onco._penultimate_escapes_nmd(r, structure):
+            r["nmd"] = "NMD escape likely (within 50 bp of the last exon-exon junction)"
+        if terms & {"splice_donor_variant", "splice_acceptor_variant"} and not (
+            terms & {"stop_gained", "frameshift_variant"}
+        ):
+            skip = onco.skipped_exon(r, terms, structure)
+            if skip is not None:
+                exon_n, coding, total = skip
+                if coding % 3:
+                    r["_splice_skip"] = f"skipping exon {exon_n} shifts the reading frame"
+                else:
+                    share = coding / total if total else 0.0
+                    skip_note = " (<= 10%: check cryptic splice sites and critical domains)" if share <= 0.10 else ""
+                    r["_splice_skip"] = f"skipping exon {exon_n} removes {share:.0%} of CDS in frame{skip_note}"
     label, score, basis = classify(r, terms, open_licence=ctx.opt.open_licence)
     r.pop("_truncation", None)
+    r.pop("_splice_skip", None)
     if "missense_variant" in terms:
         src = "alphamissense" if ctx.opt.open_licence else ctx.opt.acmg_source
         r["acmg_pp3_bp4"], r["acmg_points"] = acmg.computational(r, src, open_licence=ctx.opt.open_licence)
@@ -2083,7 +2178,15 @@ def _add_verdict(ctx: _Context, i: int, r: Row, terms: set[str], notes: list[str
     if ctx.opt.apply_vcep:
         vcep.apply(r)
     r["acmg_codes"] = acmg.codes(r)
-    acmg_notes = [n for n in (acmg.overlap_note(r),) if n]
+    acmg_notes = [
+        n
+        for n in (
+            acmg.overlap_note(r),
+            acmg.missing_predictor_note(r),
+            acmg.pvs1_guidance(r, terms, structure),
+        )
+        if n
+    ]
     if r.get("acmg_codes") or r.get("acmg_pp3_bp4") or ctx.opt.apply_vcep:
         r["vcep_specification"] = vcep.describe(r.get("gene"))
         acmg_notes.extend(vcep.notes(r))

@@ -229,6 +229,86 @@ def overlap_note(row: Row) -> str | None:
     return None
 
 
+def missing_predictor_note(row: Row) -> str | None:
+    """Warn when moderate/strong model PP3/BP4 rests on a mean-imputed AlphaMissense or REVEL score.
+
+    Calibration intervals for moderate/strong bands are wide when one of the two primary predictors is
+    missing (benchmarks/results/calibration_by_inputs.md).
+    """
+    pts = _num(row.get("acmg_points"))
+    text = str(row.get("acmg_pp3_bp4") or "")
+    if pts is None or abs(int(pts)) < 2 or "(model " not in text:
+        return None
+    missing = [
+        name for name, col in (("AlphaMissense", "alphamissense"), ("REVEL", "revel")) if _num(row.get(col)) is None
+    ]
+    if not missing:
+        return None
+    which = " and ".join(missing)
+    return (
+        f"PP3/BP4 computed with {which} missing (mean-imputed): calibration intervals for moderate/strong bands "
+        "are wide; check single-tool ClinGen thresholds (--acmg-source revel or alphamissense)"
+    )
+
+
+def pvs1_guidance(row: Row, terms: set[str], structure: dict[str, Any] | None = None) -> str | None:
+    """Return germline PVS1 strength guidance for null variants (Abou Tayoun et al., Hum Mutat 2018).
+
+    PVS1 requires knowing that loss of function is an established disease mechanism for the gene, so this
+    is reported as guidance in ``acmg_notes`` rather than added automatically to ``acmg_codes``.
+    """
+    from . import oncogenicity as onco
+
+    if not terms & onco.NULL_TERMS:
+        return None
+    gene = str(row.get("gene") or "this gene")
+    if "start_lost" in terms and not terms & {"stop_gained", "frameshift_variant"}:
+        return (
+            f"PVS1_Moderate candidate (+2 if LoF is a disease mechanism for {gene}): "
+            "start codon lost (check alternative in-frame start codons)"
+        )
+    if terms & {"splice_donor_variant", "splice_acceptor_variant"} and not terms & {
+        "stop_gained",
+        "frameshift_variant",
+    }:
+        skip = onco.skipped_exon(row, terms, structure)
+        if skip is None:
+            return (
+                f"PVS1 candidate (if LoF is a disease mechanism for {gene}): canonical splice site "
+                "(check whether exon skipping shifts the reading frame and rule out cryptic splice sites)"
+            )
+        exon, coding, total = skip
+        if coding % 3:
+            return (
+                f"PVS1 candidate (Very Strong +8 if LoF is a disease mechanism for {gene}): "
+                f"skipping exon {exon} shifts the reading frame (rule out cryptic splice sites)"
+            )
+        share = coding / total if total else 0.0
+        strength = "PVS1_Strong (+4" if share > onco.TRUNCATION_SHARE else "PVS1_Moderate (+2"
+        return (
+            f"{strength} candidate if LoF is a disease mechanism for {gene}): "
+            f"skipping exon {exon} removes {share:.0%} of CDS in frame (check domains and cryptic splice sites)"
+        )
+    nmd = str(row.get("nmd") or "")
+    if "escape" not in nmd and "boundary" not in nmd:
+        if "penultimate" in nmd:
+            return (
+                f"PVS1 candidate (if LoF is a disease mechanism for {gene}): penultimate exon "
+                "(check whether the premature stop lies within 50 bp of the last exon-exon junction)"
+            )
+        return f"PVS1 candidate (Very Strong +8 if LoF is a disease mechanism for {gene}): NMD expected"
+    length = _num(row.get("protein_length")) or _num((structure or {}).get("length"))
+    pos = _num(row.get("protein_position"))
+    if not length or not pos:
+        return (
+            f"PVS1_Moderate candidate (+2 if LoF is a disease mechanism for {gene}): "
+            f"{nmd}; share of protein removed unknown"
+        )
+    share = max(0.0, (length - pos + 1) / length)
+    strength = "PVS1_Strong (+4" if share > onco.TRUNCATION_SHARE else "PVS1_Moderate (+2"
+    return f"{strength} candidate if LoF is a disease mechanism for {gene}): {nmd}; removes {share:.0%} of the protein"
+
+
 # ClinVar's germline classification led by pathogenic, with ClinVar's qualifiers ("Pathogenic/Likely pathogenic;
 # risk factor", "Pathogenic/Pathogenic, low penetrance; other", "Pathogenic; drug response"); conflicts excluded
 _PATHOGENIC = re.compile(

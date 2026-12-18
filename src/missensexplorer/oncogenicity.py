@@ -149,6 +149,37 @@ CHIP_GENES = frozenset(
     }
 )
 CHIP_CAUTION_MAX_AF = 0.005
+# High-specificity UniProt residue-level functional sites used for somatic OM1 (+2) when OS3/OM3 do not apply
+OM1_SITE_TYPES = ("Active site", "Binding site", "Disulfide bond", "Zinc finger", "DNA binding")
+# ClinGen Definitive / hereditary cancer & DNA-repair tumour suppressor genes left ambiguous or absent by
+# IntOGen + UniProt keywords; used strictly as a third-tier fallback when IntOGen and UniProt do not decide.
+CURATED_TSG_FALLBACK = frozenset(
+    {
+        "AXIN2",
+        "BARD1",
+        "BMPR1A",
+        "BRIP1",
+        "CDKN2C",
+        "EED",
+        "ERCC3",
+        "ERCC4",
+        "FANCA",
+        "FANCC",
+        "FANCD2",
+        "FANCL",
+        "LZTR1",
+        "MAX",
+        "MRE11",
+        "MSH3",
+        "MSH6",
+        "NBN",
+        "RAD50",
+        "RAD51C",
+        "RAD51D",
+        "SMARCA4",
+        "SMARCB1",
+    }
+)
 
 POINTS = {
     "OVS1": 8,
@@ -158,6 +189,7 @@ POINTS = {
     "OS1_Moderate": 2,
     "OS2": 4,
     "OS3": 4,
+    "OM1": 2,
     "OM2": 2,
     "OM3": 2,
     "OM4": 2,
@@ -241,6 +273,8 @@ class Role:
         kw = {"LoF": "tumour suppressor", "Act": "proto-oncogene"}
         if self.source == "UniProt":
             return f"{name} (UniProt: {kw.get(self.role, 'tumour suppressor and proto-oncogene')})"
+        if self.source == "curated":
+            return f"{name} (curated tumour suppressor fallback)"
         k = f"{self.cohorts} cohort{'s' if self.cohorts != 1 else ''}"  # with a role
         share = f"{self.lof_share:.0%}" if self.lof_share is not None else "?"
         if self.why == "thin":
@@ -330,15 +364,31 @@ def parse_uniprot(tsv: str) -> set[str]:
     return {g.strip() for r in rows for g in str(r.get(col) or "").split(";") if g.strip()} if col else set()
 
 
-def combine_roles(intogen: dict[str, list[float]], suppressors: set[str], oncogenes: set[str]) -> dict[str, Role]:
-    """Each gene's role: IntOGen's sample-weighted role when it has enough evidence, else UniProt's keyword."""
+def combine_roles(
+    intogen: dict[str, list[float]],
+    suppressors: set[str],
+    oncogenes: set[str],
+    *,
+    include_curated: bool = True,
+) -> dict[str, Role]:
+    """Each gene's role: IntOGen's sample-weighted role when it has enough evidence, else UniProt's keyword.
+
+    Established hereditary-cancer / DNA-repair tumour suppressors in :data:`CURATED_TSG_FALLBACK` are assigned
+    ``LoF`` only when IntOGen and UniProt leave them ambiguous or absent.
+    """
     out: dict[str, Role] = {}
-    for gene in set(intogen) | suppressors | oncogenes:
+    genes = set(intogen) | suppressors | oncogenes | (CURATED_TSG_FALLBACK if include_curated else set())
+    for gene in genes:
         ts, og = gene in suppressors, gene in oncogenes
         uni = ("LoF" if ts else "Act") if ts != og else None
         c = intogen.get(gene)
         if not c:
-            out[gene] = Role(uni or "ambiguous", "UniProt")
+            if uni:
+                out[gene] = Role(uni, "UniProt")
+            elif include_curated and gene in CURATED_TSG_FALLBACK:
+                out[gene] = Role("LoF", "curated")
+            else:
+                out[gene] = Role("ambiguous", "UniProt")
             continue
         lof, act, amb, cohorts = float(c[0]), float(c[1]), float(c[2]), int(c[3])  # cohorts with a role
         decided = lof + act
@@ -348,19 +398,40 @@ def combine_roles(intogen: dict[str, list[float]], suppressors: set[str], oncoge
             return Role(role, source, share, cohorts, decided, why, other, amb)  # noqa: B023 (used at once)
 
         if share is None or decided < amb:  # mostly in cohorts where IntOGen could not tell the role
-            out[gene] = make(uni, "UniProt") if uni else make("ambiguous", "IntOGen", "ambiguous cohorts")
+            out[gene] = (
+                make(uni, "UniProt")
+                if uni
+                else Role("LoF", "curated")
+                if include_curated and gene in CURATED_TSG_FALLBACK
+                else make("ambiguous", "IntOGen", "ambiguous cohorts")
+            )
         elif decided < INTOGEN_FEWEST_SAMPLES or (cohorts < INTOGEN_MIN_COHORTS and decided < INTOGEN_MIN_SAMPLES):
-            out[gene] = make(uni, "UniProt") if uni else make("ambiguous", "IntOGen", "thin")
+            out[gene] = (
+                make(uni, "UniProt")
+                if uni
+                else Role("LoF", "curated")
+                if include_curated and gene in CURATED_TSG_FALLBACK
+                else make("ambiguous", "IntOGen", "thin")
+            )
         elif ACT_SHARE < share < LOF_SHARE:
-            out[gene] = make(uni, "UniProt") if uni else make("ambiguous", "IntOGen")
+            out[gene] = (
+                make(uni, "UniProt")
+                if uni
+                else Role("LoF", "curated")
+                if include_curated and gene in CURATED_TSG_FALLBACK
+                else make("ambiguous", "IntOGen")
+            )
         else:
             role = "LoF" if share >= LOF_SHARE else "Act"
             strong = cohorts >= INTOGEN_OVERRIDE_COHORTS and decided >= INTOGEN_OVERRIDE_SAMPLES
-            out[gene] = (
-                make("ambiguous", "IntOGen", "conflict", uni)
-                if uni and uni != role and not strong
-                else make(role, "IntOGen")
-            )
+            if uni and uni != role and not strong:
+                out[gene] = (
+                    Role("LoF", "curated")
+                    if include_curated and gene in CURATED_TSG_FALLBACK
+                    else make("ambiguous", "IntOGen", "conflict", uni)
+                )
+            else:
+                out[gene] = make(role, "IntOGen")
     return out
 
 
@@ -831,8 +902,22 @@ def _missense(
         a.codes.append(("OP1", "calibrated computational evidence reaches PP3"))
     elif model_call == "benign":
         a.codes.append(("SBP1", "calibrated computational evidence reaches BP4"))
+    if role and role.role in ("LoF", "Act") and model_call != "benign" and (site := _critical_site(row)):
+        if a.hotspot and a.hotspot[0] in ("OS3", "OM3"):
+            a.notes.append(f"OM1 not used ({site}; hotspot criterion {a.hotspot[0]} applies)")
+        else:
+            a.codes.append(("OM1", f"critical functional site ({site}; UniProt)"))
     if model_call and role and role.role == "Act":
         a.notes.append("in an activating gene, a damage prediction does not tell activation from inactivation")
+
+
+def _critical_site(row: Row) -> str | None:
+    """Return the first high-specificity UniProt functional site in ``row['key_site']`` for OM1, else None."""
+    raw = str(row.get("key_site") or "")
+    for part in (p.strip() for p in raw.split(";") if p.strip()):
+        if part.startswith(OM1_SITE_TYPES):
+            return part
+    return None
 
 
 SAME_CHANGE = ("OS3", "OS2", "OM4", "OM4_Supporting")  # the evidence that the standard does not use with OS1

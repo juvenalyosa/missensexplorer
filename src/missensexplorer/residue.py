@@ -157,7 +157,10 @@ def evidence(row: Row, refs: list[Reference] | None) -> tuple[str | None, int | 
     if (row.get("spliceai_max") or 0) >= SPLICE_CAUTION:
         return f"not applied (SpliceAI {row['spliceai_max']:.2f}: the variant may act on splicing)", 0
     if not refs:
-        return "none (no pathogenic missense variant at this residue in ClinVar)", 0
+        msg = "none (no pathogenic missense variant at this residue in ClinVar)"
+        if "splice_region_variant" in str(row.get("consequence") or ""):
+            msg += "; codon near exon boundary: split-codon references in the adjacent exon are not searched"
+        return msg, 0
     usable = [x for x in refs if rank(x) > 0]
     if not usable:
         return f"none (only single-star likely pathogenic variants at this residue: {_describe(refs[0])})", 0

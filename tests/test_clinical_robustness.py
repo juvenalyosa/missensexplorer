@@ -420,3 +420,143 @@ def test_mane_plus_clinical_recovers_secondary_coding_isoform(monkeypatch):
     assert r["mane_plus_clinical"] == "NM_058195.4"
     assert r["protein_change"] == "R42H"
     assert r["prediction"] == "Likely damaging"
+
+
+# --------------------------------------------------------------------------- 8. Germline PVS1, missing-predictor & MNV
+
+
+def test_germline_pvs1_guidance_and_canonical_splice_frame_check():
+    # Exon 2 has 90 bp coding (in-frame, 90/1000 = 9% <= 10% -> PVS1_Moderate); exon 1 has 100 bp (frameshift -> PVS1)
+    structure = {"exons": [[1000, 1099], [2000, 2089], [3000, 3809]], "cds": [1000, 3809], "length": 333}
+    donor_fs = {"gene": "BRCA1", "intron": "1/2"}
+    assert "Very Strong +8" in (acmg.pvs1_guidance(donor_fs, {"splice_donor_variant"}, structure) or "")
+    donor_inframe = {"gene": "BRCA1", "intron": "2/2"}
+    g_inframe = acmg.pvs1_guidance(donor_inframe, {"splice_donor_variant"}, structure) or ""
+    assert "PVS1_Moderate" in g_inframe
+    assert "in frame" in g_inframe
+    # Last-exon NMD escape > 10% vs <= 10%
+    esc_big = {"gene": "TP53", "nmd": "NMD escape likely (last exon)", "protein_length": 400, "protein_position": 300}
+    assert "PVS1_Strong" in (acmg.pvs1_guidance(esc_big, {"stop_gained"}) or "")
+    esc_small = {**esc_big, "protein_position": 385}
+    assert "PVS1_Moderate" in (acmg.pvs1_guidance(esc_small, {"stop_gained"}) or "")
+    assert "PVS1_Moderate" in (acmg.pvs1_guidance({"gene": "TP53"}, {"start_lost"}) or "")
+
+
+def test_missing_predictor_caution_and_single_predictor_warning():
+    row = {"acmg_pp3_bp4": "PP3_Strong (model 0.990)", "acmg_points": 4, "alphamissense": 0.99, "revel": None}
+    note = acmg.missing_predictor_note(row)
+    assert note is not None
+    assert "REVEL missing (mean-imputed)" in note
+    assert acmg.missing_predictor_note({**row, "revel": 0.95}) is None
+    assert acmg.missing_predictor_note({**row, "acmg_points": 1}) is None
+    lbl, _, basis = classify({"cadd_phred": 30.0}, {"missense_variant"})
+    assert lbl == "Likely damaging (single predictor)"
+    assert "low specificity" in basis
+
+
+def test_same_codon_adjacent_variants_and_split_codon_caution():
+    from missensexplorer import residue
+
+    rows = [
+        {
+            "sample": "S1",
+            "gene": "BRAF",
+            "transcript": "ENST00000646891",
+            "protein_position": 600,
+            "chrom": "7",
+            "pos": 140753336,
+            "ref": "A",
+            "alt": "T",
+            "hgvsc": "c.1799T>A",
+            "notes": None,
+        },
+        {
+            "sample": "S1",
+            "gene": "BRAF",
+            "transcript": "ENST00000646891",
+            "protein_position": 600,
+            "chrom": "7",
+            "pos": 140753337,
+            "ref": "C",
+            "alt": "T",
+            "hgvsc": "c.1798G>A",
+            "notes": None,
+        },
+        {
+            "sample": "S2",
+            "gene": "BRAF",
+            "transcript": "ENST00000646891",
+            "protein_position": 600,
+            "chrom": "7",
+            "pos": 140753337,
+            "ref": "C",
+            "alt": "A",
+            "hgvsc": "c.1798G>T",
+            "notes": None,
+        },
+    ]
+    P._flag_same_codon_variants(rows)
+    assert "same codon (c.1798G>A)" in str(rows[0]["notes"])
+    assert "same codon (c.1799T>A)" in str(rows[1]["notes"])
+    assert rows[2]["notes"] is None  # different sample: not flagged
+
+    # Split-codon exon-boundary caution in residue.evidence when no ClinVar references are found
+    txt, pts = residue.evidence({"consequence": "missense_variant,splice_region_variant", "spliceai_max": 0.05}, [])
+    assert pts == 0
+    assert "split-codon references" in (txt or "")
+
+
+# --------------------------------------------------------------------------- 9. Somatic OM1 & curated TSG fallback
+
+
+def test_somatic_om1_and_curated_tsg_fallback():
+    roles = onco.combine_roles({}, set(), set())
+    assert roles["BRIP1"].role == "LoF"
+    assert roles["BRIP1"].source == "curated"
+    assert roles["MSH6"].role == "LoF"
+    assert roles["SMARCA4"].role == "LoF"
+    # Decisive IntOGen or UniProt role is never overridden by curated fallback
+    roles_uni = onco.combine_roles({}, suppressors={"MSH6"}, oncogenes=set())
+    assert roles_uni["MSH6"].source == "UniProt"
+
+    # OM1 (+2) applies on critical UniProt functional sites when OS3/OM3 do not apply
+    hs = [
+        {
+            "hugoSymbol": "TP53",
+            "residue": "R175",
+            "type": "single residue",
+            "tumorCount": 400,
+            "variantAminoAcid": {"H": 350},
+            "transcriptId": "ENST00000269305",
+        }
+    ]
+    res_hs, indels = onco.parse_hotspots(hs)
+    data = onco.Data(
+        residues=res_hs,
+        indels=indels,
+        roles={"TP53": onco.Role("LoF", "UniProt")},
+        hotspots_ok=True,
+        roles_ok=True,
+    )
+    non_hot = {
+        "gene": "TP53",
+        "protein_change": "C176F",
+        "protein_position": 176,
+        "ref_aa": "C",
+        "alt_aa": "F",
+        "transcript": "ENST00000269305.9",
+        "canonical": True,
+        "key_site": "Zinc finger: C2H2-type (176)",
+        "gnomad_af": 0.0,
+    }
+    a = onco.assess(non_hot, {"missense_variant"}, "damaging", data, [])
+    assert "OM1" in [c for c, _ in a.ordered()]
+    # Benign computational prediction does not trigger OM1
+    b = onco.assess(non_hot, {"missense_variant"}, "benign", data, [])
+    assert "OM1" not in [c for c, _ in b.ordered()]
+    # Hotspot OS3 blocks OM1 (Horak et al. 2022 Table 1)
+    hot = {**non_hot, "protein_change": "R175H", "protein_position": 175, "ref_aa": "R", "alt_aa": "H"}
+    c = onco.assess(hot, {"missense_variant"}, "damaging", data, [])
+    assert "OS3" in [x for x, _ in c.ordered()]
+    assert "OM1" not in [x for x, _ in c.ordered()]
+    assert "OM1 not used" in c.evidence()
