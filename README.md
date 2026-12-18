@@ -1,17 +1,25 @@
 # MissensExplorer
 
-**Predict how DNA variants change the human protein — from a VCF file, a spreadsheet, or a line like `BRAF V600E`.**
+**Transparent, VCEP-aware germline and somatic variant interpretation with interactive 3D structural motif analysis — from a VCF file, a spreadsheet, or a line like `BRAF V600E`.**
 
-MissensExplorer maps each variant to its transcript and protein (Ensembl VEP). It then gathers
-pathogenicity predictors (AlphaMissense, REVEL, CADD, EVE/popEVE, SpliceAI, SIFT, PolyPhen-2), the
-physico-chemistry of the amino-acid change, and the protein context (UniProt domains and functional
-sites, AlphaFold structure and confidence). Finally it adds clinical and population data (ClinVar for
-the exact allele, gnomAD) and summarises everything as one prediction per variant. You can use it
-from a web app, from the command line, or from Python.
+MissensExplorer maps each variant to MANE Select (and optionally **MANE Plus Clinical**) via Ensembl VEP, explains every missense score by its per-predictor log-odds contributions (AlphaMissense, REVEL, CADD, popEVE), enforces **splicing safety** (`SpliceAI ≥ 0.2/0.5`) and **50-bp NMD / PVS1** rules, executes **ClinGen VCEP specifications** (`--apply-vcep`, 138 genes), offers a **commercial-safe `--open-licence` mode** (AlphaMissense CC BY 4.0 + EVE/popEVE only), scores **somatic oncogenicity** (ClinGen/CGC/VICC with hotspots, UniProt `OM1`, CIViC and CHIP cautions), and links every variant to a **detached 3D AlphaFold structural motif studio** (`pLDDT > 65` by default).
 
-![MissensExplorer web interface](docs/screenshot.png)
+![MissensExplorer 2.6 desktop results workspace](docs/desktop.png)
 
-> **Research use only.** The predictions are computational. They are not a clinical diagnosis.
+![Detached 3D structural motif studio: KRAS p.Gly12Asp](docs/studio3d.png)
+
+> **Research & decision-support use only.** MissensExplorer documents computational and population evidence transparently; it is not an autonomous clinical diagnostic classifier.
+
+## What sets MissensExplorer 2.6 apart
+
+| Workflow need | MissensExplorer 2.6 capability | Validated impact |
+|---|---|---|
+| **Gene-specific ClinGen VCEP rules** | `--apply-vcep` executes encoded rules of the 10 largest panels + CSpec missense exclusions & strength caps across **138 genes (127 specs)** | Exact PP3/BP4 agreement on 6,310 eRepo cases rises **23.6% → 78.3%** ($\kappa$ 0.314 → **0.760**); spurious `VUS → LP` shifts drop **−85%** (425 → 65) |
+| **Commercial / hospital licensing** | `--open-licence` omits REVEL, CADD and SpliceAI; uses **AlphaMissense (CC BY 4.0) + EVE/popEVE** only | Held-out ClinVar AUC **0.964** (rare **0.953**); ProteinGym DMS Spearman **0.453** (ahead of REVEL 0.419) |
+| **Splicing, NMD & MNV safety** | `SpliceAI ≥ 0.2/0.5` missense override; germline exon-level **PVS1 / 50-bp NMD**; **single-codon MNVs** (`BRAF V600K`) + **same-codon phasing alerts**; **MANE Plus Clinical** | Rescues **14 P/LP** variants in ClinGen eRepo and **6 pathogenic** in ClinVar (rare decisive accuracy **97.5%**) |
+| **3D mechanism & MTB triage** | Detached 3D AlphaFold studio (`pLDDT > 65` default, grouped UniProt motifs, translucent white protein silhouette, mutagenesis popups, `--structure-3d`) + **somatic ClinGen/CGC/VICC** (`OM1`, CHIP cautions) | Connects ACMG/VICC evidence directly to 3D burial, catalytic/binding pockets and mutant FASTA in one click |
+
+See the wiki for **[6 worked Clinical & Molecular Tumor Board Case Studies](https://github.com/juvenalyosa/missensexplorer/wiki/Clinical-and-MTB-Case-Studies)**, the **[3D Structural Motif Studio guide](https://github.com/juvenalyosa/missensexplorer/wiki/3D-Structural-Motif-Studio)**, and **[VCEP & Open-Licence Modes](https://github.com/juvenalyosa/missensexplorer/wiki/VCEP-and-Open-Licence-Modes)**.
 
 ## Download and install (no Python needed)
 
@@ -56,11 +64,14 @@ then press **Predict protein effect**
 (⌘/Ctrl + Enter). The results table can be filtered by prediction and searched; the panel below
 shows, for the selected variant:
 
-- the predictor scores against their published thresholds, the physico-chemistry of the change and
-  the sequence around it;
-- the UniProt context and the ClinVar and gnomAD data;
-- three tabs: the AlphaFold model in 3D with the mutated residue highlighted, all variants along the
-  protein over its domains, and the wild-type and mutant protein sequences (copy as FASTA).
+- the predictor scores against their published thresholds, the log-odds contribution chart, the
+  physico-chemistry of the change and the sequence around it;
+- ACMG/AMP & executable ClinGen VCEP criteria (`--apply-vcep`), germline PVS1/50-bp NMD guidance,
+  optional somatic ClinGen/CGC/VICC oncogenicity points, UniProt context, ClinVar and gnomAD;
+- two result tabs (**Variants along the protein** lollipop chart and **Mutant protein** FASTA
+  sequence) plus an **Open 3D structure** button that launches the detached 3D AlphaFold motif
+  studio (`pLDDT > 65` default filter, colour-coded grouped UniProt functional motifs, translucent
+  white-glass protein silhouette on motif click, interactive mutagenesis popups, and PNG export).
 
 The interface is available in Spanish and English (*View → Language*). Results export to Excel, CSV,
 JSON and FASTA. The desktop app needs `PySide6` (installed by the `gui` extra).
@@ -322,9 +333,10 @@ leaves the computer.
 - **Reruns from the cache.** When Ensembl is down and the cache holds answers of earlier runs, the run
   takes Ensembl's answers from the cache only, whatever their age, and says so (`cache_only` in the run
   record); inputs whose answers are not cached fail.
-- **Tested on hard cases.** Recorded VEP responses cover frameshifts, start-lost, canonical splice,
-  splice-altering synonymous, mitochondrial, chromosome X, multi-allelic and GRCh37 variants. A
-  nightly GitHub workflow checks that the external APIs still return the fields the tool reads.
+- **349 automated regression tests & CI:** unit and integration tests cover splicing overrides,
+  VCEP rule execution, open-licence mode, single-codon MNVs, same-codon phasing, 50-bp NMD / PVS1
+  guidance, somatic `OM1`/CHIP, 3D motif extraction, and headless desktop UI rendering (`mypy` 0
+  errors, `ruff` clean, plus nightly live-API checks and cross-platform installer smoke tests).
 - **Measured against ClinVar, on genes the model never saw.** On 1,972 expert-reviewed (≥ 2 stars)
   germline missense variants from 1,181 genes, version 2.5 calls 92% of the pathogenic variants
   *damaging* (v2.1: 89%) and 88% of the benign ones *benign* (v2.1: 87%). 92.7% of the variants get
