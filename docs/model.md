@@ -507,6 +507,19 @@ the one needed:
   specifications. This is a consistency check, not a test of which strength is right. The output names
   the panel's specification (`vcep_specification`) and lists what differs from it (`acmg_notes`). Use
   the panel's specification where one exists.
+- **Applying expert-panel rules directly (`--apply-vcep`).** Passing `--apply-vcep` (or the *Apply
+  ClinGen VCEP rules* toggle) enforces the hand-encoded PP3/BP4, PM2 and non-FAF BA1 rules for the
+  ten largest panels (35 genes) and applies CSpec missense exclusions and PP3/BP4 strength caps
+  across all 138 covered genes (127 specifications). Across all 6,310 eRepo classifications (48
+  panels), exact signed-point PP3/BP4 agreement rises from 23.6% to **78.3%** (linear-weighted κ
+  0.314 → **0.760**), exact strength where panels applied PP3 rises from 16.9% to **81.7%**, and
+  spurious `VUS -> LP` shifts drop from 425 to **65**
+  ([v26_modes_validation.md](../benchmarks/results/v26_modes_validation.md)).
+- **Commercial-safe mode (`--open-licence`).** Because REVEL, CADD and SpliceAI restrict commercial
+  use, `--open-licence` omits them and uses AlphaMissense (CC BY 4.0) with ClinGen's published
+  AlphaMissense thresholds (Bergquist et al. 2025) and EVE/popEVE only (held-out ClinVar AUC 0.964;
+  ProteinGym Spearman **0.453**, still ahead of REVEL 0.419 and MetaRNN 0.431). BP4 is withheld
+  unless splicing is checked separately.
 
 **Using it.**
 - **Not published by ClinGen.** The calibration follows ClinGen's method on ClinGen's data, but it is

@@ -23,10 +23,15 @@ next to the predictors those programs rely on. Checked in November 2026. The ful
 **Where MissensExplorer differs.**
 - It combines AlphaMissense, REVEL, CADD and popEVE in one fitted model and shows each predictor's
   contribution to the call. None of the tools above has a combined model with that kind of breakdown.
-- It shows the AlphaFold structure and the protein-level consequence, as ProtVar does.
+- It shows the AlphaFold structure, local 3D burial and spatial proximity (≤ 8 Å) to UniProt
+  functional sites (`--structure-3d`), and the protein-level consequence, as ProtVar does.
 - It gives PP3/BP4 from its own score, calibrated with ClinGen's method on ClinGen's data
-  ([details](model.md#acmg-pp3bp4-from-the-model-score)), and keeps frequency as a separate, visible rule.
-- It is open source, with a desktop app and a command line.
+  ([details](model.md#acmg-pp3bp4-from-the-model-score)), keeps frequency as a separate, visible rule,
+  and can directly enforce ClinGen VCEP rules and strength caps (`--apply-vcep`, raising exact
+  PP3/BP4 strength concordance across all 48 eRepo panels from 23.6% to 78.3%).
+- It is open source, with a desktop app, web app, Python API and command line, plus a
+  commercial-safe mode (`--open-licence`) using only open-licence predictors (AlphaMissense CC BY 4.0
+  and EVE/popEVE) and optional MANE Plus Clinical transcript reporting (`--mane-plus-clinical`).
 - It does **not** produce a full ACMG classification, as VarSome, Franklin, GeneBe or InterVar do.
   Those need evidence that a predictor cannot give: segregation, de novo status, functional studies.
 

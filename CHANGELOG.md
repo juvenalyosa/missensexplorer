@@ -3,6 +3,21 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Missense and in-frame variants with a strong SpliceAI signal (≥ 0.5) are no longer labelled `Likely benign` or `Uncertain`: they are elevated to `Likely splice-altering` while preserving the protein-level call in `prediction_basis`. Moderate SpliceAI signals (0.2–0.5) prevent a `Likely benign` call (`Uncertain (possible splice effect)`). On ClinGen's eRepo benchmark this protects 14 pathogenic/likely pathogenic variants from a `Likely benign` protein-level call.
+- `apply_frequency` now applies strictly `>` (matching ClinGen BA1 `> 5%`), honours ClinGen expert-panel BA1 exclusion lists (*RYR1*, *NEB*, *ACTA1*), and somatic `SBVS1` applies the ≥ 2,000-allele `ba1_grpmax` check and BA1 exceptions.
+- Single-codon missense multi-nucleotide variants (MNVs, e.g. *BRAF* V600K) are now included in ClinVar PS1/PM5 and somatic OS1/OM4 codon searches.
+- Somatic `OVS1` now enforces the 50-bp penultimate-exon NMD rule (Abou Tayoun et al. 2018) on both strands when transcript exon coordinates are available, downgrading truncations within 50 bp of the last exon-exon junction instead of awarding full `OVS1`, and adds a clonal haematopoiesis (CHIP) caution when recurrent hotspots appear at low frequency in gnomAD.
+- Germline last-exon/single-exon truncations escaping NMD while removing ≤ 10% of the protein now carry a C-terminal LoF caution in `prediction_basis`.
+
+### Added
+- Executable ClinGen VCEP mode (`--apply-vcep`, `PredictOptions.apply_vcep`, web and desktop toggle): directly applies the encoded PP3/BP4, PM2 and non-FAF BA1 rules for the 10 largest panels (35 genes) and enforces CSpec missense exclusions and strength caps across all 138 covered genes (127 specifications). On all 6,310 ClinGen eRepo classifications (48 panels), exact PP3/BP4 strength agreement rises from 23.6% to 78.3% (κ 0.314 → 0.760) and false `VUS -> LP` shifts drop from 425 to 65 (`benchmarks/validate_v26_modes.py`).
+- Commercial-safe open-licence mode (`--open-licence`, `PredictOptions.open_licence`, plus `--acmg-source alphamissense`): omits non-commercial predictors (REVEL, CADD, SpliceAI) and uses AlphaMissense (CC BY 4.0) and EVE/popEVE only (held-out ClinVar AUC 0.964; ProteinGym Spearman 0.453, ahead of REVEL 0.419 and MetaRNN 0.431).
+- Local 3D structural metrics from AlphaFold PDBs (`--structure-3d`, `PredictOptions.structure_3d`, column `structural_3d`): computes 3D Cβ/Cα burial density (≤ 10 Å) and 3D spatial distance (≤ 8 Å) to UniProt functional sites.
+- MANE Plus Clinical transcript support (`--mane-plus-clinical`, `PredictOptions.mane_plus_clinical`, column `mane_plus_clinical`): retains clinically distinct secondary isoforms alongside MANE Select (e.g. *CDKN2A* p14ARF vs. p16INK4a), including ClinVar PS1/PM5 and somatic OS1/OM4 matching.
+
 ## [2.5.0] — 2026-11-27
 
 Corrections prompted by seven rounds of review of the evaluation. The model and its PP3/BP4

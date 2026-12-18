@@ -158,7 +158,11 @@ Useful flags:
 | `--vep local` | annotate with VEP on this computer instead of the public API ([guide](docs/local-vep.md)) |
 | `--offline` | never use the internet (with `--vep local`; skips ClinVar, gnomAD, UniProt and AlphaFold) |
 | `--common-af AF` | gnomAD grpmax at which damaging/uncertain calls become benign (default `0.05` = BA1; `0` = off) |
-| `--acmg-source revel` | PP3/BP4 from REVEL with ClinGen's published thresholds, instead of the model score |
+| `--acmg-source revel` | PP3/BP4 from REVEL with ClinGen's published thresholds, instead of the model score (`alphamissense` uses Bergquist et al. 2025) |
+| `--apply-vcep` | apply ClinGen expert-panel (VCEP) rules and PP3/BP4 strength caps directly to ACMG criteria (138 covered genes; 78.3% exact strength agreement across 48 eRepo panels vs. 23.6% generic) |
+| `--open-licence` | commercial-safe mode: omit non-commercial REVEL, CADD and SpliceAI; use open-licence AlphaMissense (CC BY 4.0) and EVE/popEVE only |
+| `--structure-3d` | download AlphaFold PDB coordinates and compute 3D residue burial and proximity (≤ 8 Å) to UniProt functional sites (`structural_3d`) |
+| `--mane-plus-clinical` | also report MANE Plus Clinical transcripts alongside MANE Select (e.g. *CDKN2A* p14ARF and p16INK4a) |
 | `--no-gnomad-check` | do not ask gnomAD about variants without a frequency in Ensembl's data (faster; no PM2) |
 | `--somatic` | add somatic oncogenicity points (ClinGen/CGC/VICC) for tumour variants ([details](docs/model.md#somatic-oncogenicity-points-clingencgcvicc)) |
 | `--no-cache` | ignore the local cache |
