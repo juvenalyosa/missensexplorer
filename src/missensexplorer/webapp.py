@@ -103,6 +103,29 @@ with st.sidebar:
         "UniProt when IntOGen does not decide), ClinVar oncogenicity classifications, CIViC functional studies, "
         "gnomAD and the calibrated computational evidence.",
     )
+    apply_vcep = st.toggle(
+        "Apply ClinGen VCEP rules",
+        False,
+        help="Apply ClinGen expert-panel specifications directly to ACMG criteria (encoded rules for the 10 largest "
+        "panels; CSpec exclusions and PP3/BP4 strength caps across all 138 covered genes).",
+    )
+    open_licence = st.toggle(
+        "Open-licence mode (commercial-safe)",
+        False,
+        help="Omit non-commercial predictors (REVEL, CADD, SpliceAI) and use only open-licence AlphaMissense "
+        "(CC BY 4.0) and EVE/popEVE.",
+    )
+    structure_3d = st.toggle(
+        "3D structural metrics (AlphaFold PDB)",
+        False,
+        help="Download AlphaFold PDB coordinates and compute 3D residue burial and proximity (<= 8 Å) to "
+        "UniProt functional sites.",
+    )
+    mane_plus = st.toggle(
+        "Include MANE Plus Clinical transcripts",
+        False,
+        help="Also report secondary clinically relevant isoforms alongside MANE Select (e.g. CDKN2A p14ARF).",
+    )
     workers = st.slider("Parallel requests", 1, 8, 4)
     if st.button("Clear cache", help="Cached API answers make repeated analyses instant (30 days)."):
         with Cache() as cache:
@@ -193,6 +216,10 @@ if run:
             protein_context=context,
             clinvar=clinvar_on,
             oncogenicity=somatic,
+            apply_vcep=apply_vcep,
+            open_licence=open_licence,
+            structure_3d=structure_3d,
+            mane_plus_clinical=mane_plus,
             workers=workers,
         )
         try:

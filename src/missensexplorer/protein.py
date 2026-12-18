@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -387,6 +388,165 @@ def plddt_class(v: float | None) -> str | None:
     if v >= 50:
         return "low"
     return "very low (likely disordered)"
+
+
+# 3D structural thresholds: C-beta contact count within 10 A (CN10 burial proxy; Hamelryck 2005)
+CONTACT_RADIUS_A = 10.0
+SITE_PROXIMITY_A = 8.0
+CORE_CONTACTS = 18
+PARTIAL_CONTACTS = 10
+
+
+def fetch_alphafold_pdb(
+    http: Http,
+    cache: KeyValueCache,
+    alphafold: dict[str, dict[str, Any]],
+    workers: int = 4,
+    status: SourceStatus | None = None,
+) -> dict[str, str]:
+    """Fetch AlphaFold DB PDB coordinate files for available models, using the cache.
+
+    Args:
+        http: Client used for the requests.
+        cache: Cache read and written under ``"alphafold_pdb|<accession>"``.
+        alphafold: Output of :func:`fetch_alphafold` (accession -> model summary with ``pdb_url``).
+        workers: Number of parallel requests.
+        status: Where failed requests are recorded (source ``"AlphaFold 3D"``).
+
+    Returns:
+        Accession -> PDB text for the models successfully downloaded.
+    """
+    todo = sorted(
+        (acc, str(info["pdb_url"])) for acc, info in alphafold.items() if info.get("available") and info.get("pdb_url")
+    )
+    if status is not None and todo:
+        status.use("AlphaFold 3D", len(todo))
+    out: dict[str, str] = {}
+
+    def run(item: tuple[str, str]) -> tuple[str, str | None]:
+        acc, url = item
+        key = f"alphafold_pdb|{acc}"
+        hit = cache.get(key)
+        if isinstance(hit, str) and hit:
+            return acc, hit
+        try:
+            r = http.request("GET", url, ok_statuses=(200, 404))
+            if r.status_code != 200 or not r.text:
+                return acc, None
+            cache.set(key, r.text)
+            return acc, r.text
+        except ApiError as ex:
+            log.warning("AlphaFold PDB download failed for %s: %s", acc, ex)
+            if status is not None:
+                status.fail("AlphaFold 3D", str(ex), [acc])
+            return acc, None
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for acc, text in ex.map(run, todo):
+            if text:
+                out[acc] = text
+    return out
+
+
+def parse_pdb_residues(pdb_text: str) -> dict[int, tuple[float, float, float]]:
+    """Return 1-based residue number -> (x, y, z) coordinate from PDB ATOM records (CB preferred, else CA)."""
+    ca: dict[int, tuple[float, float, float]] = {}
+    cb: dict[int, tuple[float, float, float]] = {}
+    for line in pdb_text.splitlines():
+        if not line.startswith("ATOM  ") or len(line) < 54:
+            continue
+        atom = line[12:16].strip()
+        if atom not in ("CA", "CB"):
+            continue
+        altloc = line[16]
+        if altloc not in (" ", "A"):
+            continue
+        try:
+            resseq = int(line[22:26])
+            xyz = (float(line[30:38]), float(line[38:46]), float(line[46:54]))
+        except ValueError:
+            continue
+        if atom == "CB":
+            cb.setdefault(resseq, xyz)
+        else:
+            ca.setdefault(resseq, xyz)
+    return {r: cb.get(r, ca[r]) for r in ca} | {r: xyz for r, xyz in cb.items() if r not in ca}
+
+
+def structure_metrics_at(
+    pdb_text: str | None,
+    pos: int | None,
+    uniprot_entry: dict[str, Any] | None = None,
+    *,
+    contact_radius: float = CONTACT_RADIUS_A,
+    site_radius: float = SITE_PROXIMITY_A,
+) -> dict[str, Any]:
+    """Compute local 3D burial and spatial proximity to UniProt functional sites from an AlphaFold PDB.
+
+    Args:
+        pdb_text: PDB file contents, or None.
+        pos: 1-based residue position on the UniProt canonical sequence.
+        uniprot_entry: Compact UniProt entry (from :func:`fetch_uniprot`), for 3D functional-site distances.
+        contact_radius: Distance cut-off in Angstroms for non-adjacent C-beta/C-alpha packing contacts.
+        site_radius: Maximum 3D distance in Angstroms to report nearby functional sites.
+
+    Returns:
+        Dict with ``structural_3d`` (human-readable summary), ``burial_class``, ``cb_contacts`` and
+        ``nearby_sites_3d``; empty dict when ``pos`` is absent from the structure.
+    """
+    if not pdb_text or not pos:
+        return {}
+    coords = parse_pdb_residues(pdb_text)
+    target = coords.get(pos)
+    if target is None:
+        return {}
+    tx, ty, tz = target
+    r2 = contact_radius * contact_radius
+    contacts = sum(
+        1
+        for r, (x, y, z) in coords.items()
+        if abs(r - pos) >= 2 and (x - tx) ** 2 + (y - ty) ** 2 + (z - tz) ** 2 <= r2
+    )
+    burial = (
+        "buried core"
+        if contacts >= CORE_CONTACTS
+        else "partially buried"
+        if contacts >= PARTIAL_CONTACTS
+        else "surface"
+    )
+    nearby: list[tuple[float, str]] = []
+    seen_labels: set[str] = set()
+    for f in (uniprot_entry or {}).get("features", []):
+        t = f.get("type")
+        if t not in KEY_SITE_TYPES:
+            continue
+        if t != "Disulfide bond" and (f["end"] - f["start"]) > 10:
+            continue
+        site_res = [f["start"], f["end"]] if t == "Disulfide bond" else list(range(f["start"], f["end"] + 1))
+        if pos in site_res:
+            continue  # direct overlap is already reported in key_site
+        dists = [
+            math.sqrt((coords[r][0] - tx) ** 2 + (coords[r][1] - ty) ** 2 + (coords[r][2] - tz) ** 2)
+            for r in site_res
+            if r in coords
+        ]
+        if not dists:
+            continue
+        dmin = min(dists)
+        if dmin <= site_radius:
+            lbl = _feature_label(f)
+            if lbl not in seen_labels:
+                seen_labels.add(lbl)
+                nearby.append((dmin, f"{dmin:.1f} Å from {lbl}"))
+    nearby.sort(key=lambda x: x[0])
+    near_texts = [text for _, text in nearby[:3]]
+    parts = [f"{burial} ({contacts} contacts <= {contact_radius:g} Å)", *near_texts]
+    return {
+        "structural_3d": "; ".join(parts),
+        "burial_class": burial,
+        "cb_contacts": contacts,
+        "nearby_sites_3d": near_texts,
+    }
 
 
 # --------------------------------------------------------------------------- sequences

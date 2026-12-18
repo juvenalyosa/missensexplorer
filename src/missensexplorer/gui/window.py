@@ -584,7 +584,21 @@ class MainWindow(QMainWindow):
         self.opt_cv = Toggle(t("opt_clinvar"), True)
         self.opt_nc = Toggle(t("opt_noncoding"), False)
         self.opt_onc = Toggle(t("opt_oncogenicity"), False, t("opt_oncogenicity_tip"))
-        for tg in (self.opt_pred, self.opt_ctx, self.opt_cv, self.opt_nc, self.opt_onc):
+        self.opt_vcep = Toggle(t("opt_apply_vcep"), False, t("opt_apply_vcep_tip"))
+        self.opt_open = Toggle(t("opt_open_licence"), False, t("opt_open_licence_tip"))
+        self.opt_3d = Toggle(t("opt_structure_3d"), False, t("opt_structure_3d_tip"))
+        self.opt_mane_plus = Toggle(t("opt_mane_plus"), False, t("opt_mane_plus_tip"))
+        for tg in (
+            self.opt_pred,
+            self.opt_ctx,
+            self.opt_cv,
+            self.opt_nc,
+            self.opt_onc,
+            self.opt_vcep,
+            self.opt_open,
+            self.opt_3d,
+            self.opt_mane_plus,
+        ):
             op.addWidget(tg)
             tg.toggled.connect(self._options_summary)
         self.build.currentIndexChanged.connect(self._options_summary)
@@ -603,6 +617,7 @@ class MainWindow(QMainWindow):
         self.acmg_src = QComboBox()
         self.acmg_src.addItem(t("acmg_src_model"), "model")
         self.acmg_src.addItem(t("acmg_src_revel"), "revel")
+        self.acmg_src.addItem(t("acmg_src_am"), "alphamissense")
         self.acmg_src.setToolTip(t("acmg_src_tip"))
         self.acmg_src.setMinimumWidth(10)
         arow.addWidget(self.acmg_src, 1)
@@ -1024,6 +1039,10 @@ class MainWindow(QMainWindow):
             ("clinvar", self.opt_cv, True),
             ("noncoding", self.opt_nc, False),
             ("oncogenicity", self.opt_onc, False),
+            ("apply_vcep", self.opt_vcep, False),
+            ("open_licence", self.opt_open, False),
+            ("structure_3d", self.opt_3d, False),
+            ("mane_plus_clinical", self.opt_mane_plus, False),
         ):
             w.setChecked(str(value(key, default)).lower() == "true")
         self.workers.setValue(int(value("workers", 4)))
@@ -1047,6 +1066,10 @@ class MainWindow(QMainWindow):
         s.setValue("clinvar", self.opt_cv.isChecked())
         s.setValue("noncoding", self.opt_nc.isChecked())
         s.setValue("oncogenicity", self.opt_onc.isChecked())
+        s.setValue("apply_vcep", self.opt_vcep.isChecked())
+        s.setValue("open_licence", self.opt_open.isChecked())
+        s.setValue("structure_3d", self.opt_3d.isChecked())
+        s.setValue("mane_plus_clinical", self.opt_mane_plus.isChecked())
         s.setValue("workers", self.workers.value())
         s.setValue("common_af", self.freq_rule.currentData())
         s.setValue("acmg_source", self.acmg_src.currentData())
@@ -1155,6 +1178,10 @@ class MainWindow(QMainWindow):
             offline=self.offline.isChecked() and self.engine.currentData() == "local",
             common_af=self.freq_rule.currentData() or None,
             acmg_source=self.acmg_src.currentData(),
+            apply_vcep=self.opt_vcep.isChecked(),
+            open_licence=self.opt_open.isChecked(),
+            structure_3d=self.opt_3d.isChecked(),
+            mane_plus_clinical=self.opt_mane_plus.isChecked(),
             oncogenicity=self.opt_onc.isChecked(),
         )
 
@@ -1631,6 +1658,8 @@ class MainWindow(QMainWindow):
             facts.append(f"<b>{t('key_site')}:</b> {html.escape(g('key_site'))}")
         if g("protein_features"):
             facts.append(f"<b>{t('region')}:</b> {html.escape(g('protein_features'))}")
+        if g("structural_3d"):
+            facts.append(f"<b>{t('structural_3d')}:</b> {html.escape(g('structural_3d'))}")
         if isnum(r.get("plddt")):
             pc = next(c for lim, c, _ in th.PLDDT_COLORS if r["plddt"] >= lim)
             facts.append(

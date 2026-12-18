@@ -123,6 +123,32 @@ HOTSPOT_SYMBOLS = {
 OP4_MAX_AF = 1e-5
 SBS1_AF, SBVS1_AF = 0.01, 0.05
 OM4_GRANTHAM_SHARE = 0.8
+NMD_PENULTIMATE_BP = 50  # Abou Tayoun et al. 2018 / Lindeboom et al. 2016: PTC within 50 nt of last junction escapes
+# Canonical clonal haematopoiesis (CHIP) genes where somatic hotspots appear at low frequency in gnomAD
+CHIP_GENES = frozenset(
+    {
+        "ASXL1",
+        "ATM",
+        "BRAF",
+        "CBL",
+        "CHEK2",
+        "DNMT3A",
+        "GNAS",
+        "GNB1",
+        "IDH1",
+        "IDH2",
+        "JAK2",
+        "KRAS",
+        "NRAS",
+        "PPM1D",
+        "RUNX1",
+        "SF3B1",
+        "SRSF2",
+        "TET2",
+        "TP53",
+    }
+)
+CHIP_CAUTION_MAX_AF = 0.005
 
 POINTS = {
     "OVS1": 8,
@@ -552,7 +578,7 @@ def references(row: Row, records: dict[str, dict[str, Any]], assembly: str) -> l
     """
     from .residue import _same_allele
 
-    nm = str(row.get("mane_select") or "").split(".")[0]
+    nm = str(row.get("mane_select") or row.get("mane_plus_clinical") or "").split(".")[0]
     pos, ref_aa, alt_aa = row.get("protein_position"), row.get("ref_aa"), row.get("alt_aa")
     own = (str(row.get("chrom")), int(row.get("pos") or 0), str(row.get("ref")), str(row.get("alt")))
     own_cdna = str(row.get("hgvsc") or "").split(":")[-1]
@@ -690,8 +716,11 @@ def _ovs1(row: Row, terms: set[str], structure: dict[str, Any] | None) -> tuple[
             f"canonical splice site; skipping exon {exon} would remove {share:.0%} of the coding sequence in frame",
         )
     nmd = str(row.get("nmd") or "")
-    # NMD expected, or uncertain at the penultimate exon; a change across an exon-intron boundary is graded
-    # like an escape, by the share of the protein removed (its splice effect is unknown)
+    penultimate_escape = _penultimate_escapes_nmd(row, structure)
+    if penultimate_escape:
+        nmd = "NMD escape likely (within 50 bp of the last exon-exon junction)"
+    # NMD expected, or uncertain at the penultimate exon (> 50 bp or structure unknown); a change across an
+    # exon-intron boundary is graded like an escape, by the share of the protein removed (its splice effect is unknown)
     if "escape" not in nmd and "boundary" not in nmd:
         return "OVS1", "truncating variant expected to undergo nonsense-mediated decay" + (
             f" ({nmd})" if "uncertain" in nmd else ""
@@ -703,6 +732,39 @@ def _ovs1(row: Row, terms: set[str], structure: dict[str, Any] | None) -> tuple[
     share = max(0.0, (length - pos + 1) / length)
     code = "OVS1_Strong" if share > TRUNCATION_SHARE else "OVS1_Moderate"
     return code, f"{nmd}; the truncation removes {share:.0%} of the protein (ClinGen LoF guidance: > 10% strong)"
+
+
+def _penultimate_escapes_nmd(row: Row, structure: dict[str, Any] | None) -> bool:
+    """Return True when a penultimate-exon truncation starts within 50 bp of the last exon-exon junction.
+
+    Per ClinGen LoF guidance (Abou Tayoun et al. 2018), a premature termination codon in the penultimate exon
+    within 50 nt upstream of the last splice junction escapes NMD; a frameshift starting in that 50-bp window
+    can also only terminate there or in the last exon, so it escapes NMD too.
+    """
+    if not structure or not structure.get("exons"):
+        return False
+    exons = structure["exons"]
+    if len(exons) < 2:
+        return False
+    exon_str = str(row.get("exon") or "")
+    if "/" not in exon_str or "-" in exon_str.split("/")[0] or row.get("intron"):
+        return False
+    try:
+        a, b = (int(x) for x in exon_str.split("/")[:2])
+    except ValueError:
+        return False
+    if a != b - 1 or b != len(exons):
+        return False
+    pos = _num(row.get("pos"))
+    if pos is None:
+        return False
+    pen = exons[-2]
+    if not (pen[0] <= pos <= pen[1]):
+        return False
+    # exons are in 5'->3' transcript order; the 3' boundary of the penultimate exon is the last splice junction
+    plus_strand = exons[0][0] < exons[-1][0]
+    dist = (pen[1] - pos) if plus_strand else (pos - pen[0])
+    return 0 <= dist <= NMD_PENULTIMATE_BP
 
 
 def skipped_exon(row: Row, terms: set[str], structure: dict[str, Any] | None) -> tuple[int, int, int] | None:
@@ -928,16 +990,22 @@ def clinical(row: Row, data: Data) -> tuple[str | None, str | None]:
 
 def _frequency(a: Assessment, row: Row, gnomad_info: dict[str, Any] | None) -> None:
     """SBVS1/SBS1 from the gnomAD grpmax (continental populations); otherwise OP4 from the overall frequency."""
+    from . import acmg, vcep
+
     grpmax = _num(row.get("gnomad_popmax_af"))
+    ba1_af = _num(acmg.ba1_grpmax(row))
     af = _num(row.get("gnomad_af"))
     if af is None and gnomad_info and gnomad_info.get("found"):
         af = _num(gnomad_info.get("af"))
     if af is None:
         af = grpmax
-    if grpmax is not None and grpmax > SBVS1_AF:
-        a.codes.append(("SBVS1", f"gnomAD grpmax {grpmax:.3g} > 5%"))
-    elif grpmax is not None and grpmax > SBS1_AF:
+    excluded = bool(acmg.ba1_exception(row) or vcep.is_ba1_excluded(row))
+    if ba1_af is not None and ba1_af > SBVS1_AF and not excluded:
+        a.codes.append(("SBVS1", f"gnomAD grpmax {ba1_af:.3g} > 5%"))
+    elif grpmax is not None and grpmax > SBS1_AF and not excluded:
         a.codes.append(("SBS1", f"gnomAD grpmax {grpmax:.3g} > 1%"))
+    elif excluded and grpmax is not None and grpmax > SBS1_AF:
+        a.notes.append("SBVS1/SBS1 not applied (variant is on a ClinGen BA1 exception/exclusion list)")
     elif af is None:
         from .gnomad import covered
 
@@ -949,6 +1017,13 @@ def _frequency(a: Assessment, row: Row, gnomad_info: dict[str, Any] | None) -> N
             a.notes.append("OP4 not checked (absence from gnomAD not confirmed)")
     elif af == 0 or af < OP4_MAX_AF:
         a.codes.append(("OP4", f"gnomAD frequency {af:.2g} < 1e-5"))
+    elif af <= CHIP_CAUTION_MAX_AF and (
+        (a.hotspot and a.hotspot[0] in ("OS3", "OM3")) or str(row.get("gene") or "") in CHIP_GENES
+    ):
+        a.notes.append(
+            f"OP4 not applied (gnomAD frequency {af:.2g} >= 1e-5); in a recurrent hotspot or CHIP gene, check "
+            "whether low-level gnomAD presence reflects clonal haematopoiesis (CHIP)"
+        )
 
 
 def _residue_hotspot(row: Row, data: Data) -> Hotspot | None:

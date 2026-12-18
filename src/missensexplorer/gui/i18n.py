@@ -80,6 +80,30 @@ S: dict[str, tuple[str, str]] = {
         "(IntOGen, or UniProt when IntOGen does not decide), ClinVar oncogenicity classifications, CIViC functional "
         "studies, gnomAD and the calibrated computational evidence.",
     ),
+    "opt_apply_vcep": ("Aplicar reglas ClinGen VCEP", "Apply ClinGen VCEP rules"),
+    "opt_apply_vcep_tip": (
+        "Aplica directamente las especificaciones de paneles expertos de ClinGen (reglas codificadas para los 10 "
+        "paneles mayores y topes/exclusiones CSpec para los 138 genes cubiertos).",
+        "Applies ClinGen expert-panel specifications directly to ACMG criteria (encoded rules for the 10 largest "
+        "panels and CSpec exclusions/strength caps across all 138 covered genes).",
+    ),
+    "opt_open_licence": ("Modo licencia abierta (uso comercial)", "Open-licence mode (commercial-safe)"),
+    "opt_open_licence_tip": (
+        "Omite predictores no comerciales (REVEL, CADD, SpliceAI) y usa solo AlphaMissense (CC BY 4.0) y EVE/popEVE.",
+        "Omits non-commercial predictors (REVEL, CADD, SpliceAI) and uses only open-licence AlphaMissense (CC BY 4.0) "
+        "and EVE/popEVE.",
+    ),
+    "opt_structure_3d": ("Métricas estructurales 3D (AlphaFold)", "3D structural metrics (AlphaFold)"),
+    "opt_structure_3d_tip": (
+        "Descarga el PDB de AlphaFold y calcula entierro 3D y distancia espacial (≤ 8 Å) a sitios funcionales UniProt.",
+        "Downloads the AlphaFold PDB and computes 3D burial and spatial distance (<= 8 Å) to UniProt functional sites.",
+    ),
+    "opt_mane_plus": ("Incluir transcritos MANE Plus Clinical", "Include MANE Plus Clinical transcripts"),
+    "opt_mane_plus_tip": (
+        "Reporta también isoformas clínicas secundarias junto a MANE Select (p. ej. CDKN2A p14ARF y p16INK4a).",
+        "Also reports secondary clinically relevant isoforms alongside MANE Select (e.g. CDKN2A p14ARF and p16INK4a).",
+    ),
+    "structural_3d": ("Estructura 3D", "3D structure"),
     "workers": ("Peticiones en paralelo", "Parallel requests"),
     "freq_rule": ("Frecuencia", "Frequency"),
     "freq_ba1": ("≥ 5 % en gnomAD → benigna (BA1)", "≥ 5% in gnomAD → benign (BA1)"),
@@ -97,6 +121,7 @@ S: dict[str, tuple[str, str]] = {
     "popeve_note": ("más negativo = más deletéreo", "more negative = more deleterious"),
     "acmg_src_model": ("Puntaje del modelo (calibración propia)", "Model score (own calibration)"),
     "acmg_src_revel": ("REVEL (umbrales de ClinGen)", "REVEL (ClinGen thresholds)"),
+    "acmg_src_am": ("AlphaMissense (umbrales de ClinGen)", "AlphaMissense (ClinGen thresholds)"),
     "acmg_src_tip": (
         "Puntaje usado para la evidencia computacional ACMG PP3/BP4. El del modelo se calibró con el método "
         "de ClinGen (Pejaver et al. 2022) sobre los mismos datos de ClinVar que REVEL; la calibración es "
@@ -451,10 +476,10 @@ PHRASES_ES: list[tuple[str, _Replacement]] = [
     (r"(\d+) damaging / (\d+) benign predictors", r"\1 predictores dañinos / \2 benignos"),
     (r"\bmodel score (\d\.\d+)", r"puntaje del modelo \1"),
     (
-        r"common in gnomAD: grpmax (\S+) >= (\S+) \(protein-level call: (.+?)\); frequent variants can still cause "
-        r"recessive or founder disease",
+        r"common in gnomAD: grpmax (\S+) (?:>=|>) (\S+) \(protein-level call: (.+?)\); frequent variants can still "
+        r"cause recessive or founder disease",
         lambda m: (
-            f"frecuente en gnomAD: grpmax {m.group(1)} ≥ {m.group(2)} (predicción a nivel de proteína: "
+            f"frecuente en gnomAD: grpmax {m.group(1)} > {m.group(2)} (predicción a nivel de proteína: "
             f"{PREDICTION_ES.get(m.group(3), m.group(3))}); una variante frecuente aún puede causar una enfermedad "
             "recesiva o de efecto fundador"
         ),

@@ -74,7 +74,7 @@ class Calibration(TypedDict):
 
 CALIBRATION = cast(Calibration, _CALIBRATION)
 
-SOURCES = ("model", "revel")
+SOURCES = ("model", "revel", "alphamissense")
 # The thresholds belong to one trained model: after retraining they apply only once recalibrated.
 MODEL_CALIBRATED = bool(CALIBRATION["pp3"]) and (CALIBRATION["model_version"], CALIBRATION["model_trained"]) == (
     MODEL["version"],
@@ -110,7 +110,14 @@ BA1_EXCEPTIONS = {
 }
 
 # Points of the PS1/PM5 (residue.py) and PM2 codes, which are stored without their points.
-CODE_POINTS = {"PS1": 4, "PS1_Moderate": 2, "PM5": 2, "PM5_Supporting": 1, "PM2_Supporting": 1}
+CODE_POINTS = {
+    "PS1": 4,
+    "PS1_Moderate": 2,
+    "PM5": 2,
+    "PM5_Supporting": 1,
+    "PM2_Supporting": 1,
+    "PM2_Moderate": 2,
+}
 
 
 def _num(x: Any) -> float | None:
@@ -141,7 +148,7 @@ def _evidence(s: float, pp3: Thresholds, bp4: Thresholds, shown: str) -> tuple[s
     return f"{'PP3_' if pts > 0 else 'BP4_'}{STRENGTH[abs(pts)]} ({shown})", pts
 
 
-def computational(row: Row, source: str = "model") -> tuple[str | None, int | None]:
+def computational(row: Row, source: str = "model", *, open_licence: bool = False) -> tuple[str | None, int | None]:
     """Return the PP3/BP4 evidence of a row and its points.
 
     Examples: ('PP3_Strong (model 0.995)', 4), ('none (REVEL 0.500, indeterminate)', 0) or (None, None).
@@ -149,8 +156,11 @@ def computational(row: Row, source: str = "model") -> tuple[str | None, int | No
     Args:
         row: One results row; reads the predictor columns (``revel``, ``alphamissense``, ...).
         source: ``"model"`` (the model score with its own calibration, when the shipped model is the
-            calibrated one; otherwise as ``"revel"``) or ``"revel"`` (ClinGen's REVEL intervals,
-            AlphaMissense when REVEL has no score).
+            calibrated one; otherwise as ``"revel"``), ``"revel"`` (ClinGen's REVEL intervals,
+            AlphaMissense when REVEL has no score) or ``"alphamissense"`` (ClinGen's AlphaMissense
+            intervals only, Bergquist et al. 2025; commercial-safe).
+        open_licence: True in commercial-safe mode (SpliceAI intentionally omitted); reflected in the
+            BP4 withholding note.
 
     Returns:
         The evidence text and its points (negative for BP4, 0 when indeterminate), or (None, None)
@@ -161,7 +171,7 @@ def computational(row: Row, source: str = "model") -> tuple[str | None, int | No
     """
     if source not in SOURCES:
         raise ValueError(f"unknown PP3/BP4 source {source!r}; use one of {SOURCES}")
-    return _splicing_check(row, *_computational(row, source))
+    return _splicing_check(row, *_computational(row, source), open_licence=open_licence)
 
 
 def _computational(row: Row, source: str) -> tuple[str | None, int | None]:
@@ -172,21 +182,28 @@ def _computational(row: Row, source: str) -> tuple[str | None, int | None]:
             return None, None
         s = round(ms.p, 3)  # the value shown is the value compared (thresholds lie on a 0.001 grid)
         return _evidence(s, CALIBRATION["pp3"], CALIBRATION["bp4"], f"model {s:.3f}")
-    for tool, col, pp3, bp4 in (
-        ("REVEL", "revel", REVEL_PP3, REVEL_BP4),
-        ("AlphaMissense", "alphamissense", AM_PP3, AM_BP4),
-    ):
+    tools = (
+        (("AlphaMissense", "alphamissense", AM_PP3, AM_BP4),)
+        if source == "alphamissense"
+        else (("REVEL", "revel", REVEL_PP3, REVEL_BP4), ("AlphaMissense", "alphamissense", AM_PP3, AM_BP4))
+    )
+    for tool, col, pp3, bp4 in tools:
         value = _num(row.get(col))
         if value is not None:
             return _evidence(value, pp3, bp4, f"{tool} {value:.3f}")
     return None, None
 
 
-def _splicing_check(row: Row, text: str | None, pts: int | None) -> tuple[str | None, int | None]:
+def _splicing_check(
+    row: Row, text: str | None, pts: int | None, *, open_licence: bool = False
+) -> tuple[str | None, int | None]:
     """Withhold BP4 unless SpliceAI rules out a splicing effect (score at most 0.1; Walker et al. 2023)."""
     sp = _num(row.get("spliceai_max"))
     if pts is not None and pts < 0 and text and (sp is None or sp > BP4_SPLICEAI_MAX):
         code, shown = text.split(" ", 1)[0], text.split("(", 1)[1].rstrip(")")
+        if sp is None and open_licence:
+            why = "SpliceAI omitted in open-licence mode; check splicing separately before applying BP4"
+            return f"none ({shown}; {code} withheld: {why})", 0
         why = "no SpliceAI score to rule out" if sp is None else f"SpliceAI {sp:.2f} does not rule out"
         return f"none ({shown}; {code} withheld: {why} a splicing effect)", 0
     return text, pts

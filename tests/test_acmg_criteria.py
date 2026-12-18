@@ -114,10 +114,15 @@ def test_no_reference_other_transcript_and_splicing():
     assert residue.evidence(V600E, None) == (None, None)
 
 
-def test_window_only_for_missense_snvs():
+def test_window_for_missense_snvs_and_single_codon_mnvs():
     assert residue.window(V600E) == ("7", 140753334, 140753338)
+    # single-codon MNV (e.g. BRAF V600K / V600E dinucleotide): expands window by MNV length
+    assert residue.window({**V600E, "ref": "AC", "alt": "TT"}) == ("7", 140753334, 140753339)
     assert residue.window({**V600E, "consequence": "synonymous_variant"}) is None
-    assert residue.window({**V600E, "ref": "AC", "alt": "TT"}) is None
+    # indels and multi-codon substitutions are excluded
+    assert residue.window({**V600E, "ref": "AC", "alt": "A"}) is None
+    assert residue.window({**V600E, "ref": "ACGT", "alt": "TTAA"}) is None
+    assert residue.window({**V600E, "ref_aa": "VK", "alt_aa": "EL", "ref": "AC", "alt": "TT"}) is None
 
 
 def test_clinvar_window_search(tmp_path, monkeypatch, request):

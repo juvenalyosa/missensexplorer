@@ -41,6 +41,12 @@ PREDICTOR_PARAMS: dict[str, int | str] = {
     "SpliceAI": 1,
     "dbNSFP": "REVEL_score",
 }
+# Commercial-safe subset: omits REVEL, CADD and SpliceAI (which restrict commercial use).
+# AlphaMissense is CC BY 4.0 (Cheng et al. 2023); EVE/popEVE are open academic models.
+OPEN_PREDICTOR_PARAMS: dict[str, int | str] = {
+    "AlphaMissense": 1,
+    "EVE": 1,
+}
 
 ENDPOINTS = {  # kind -> (path, payload key, batch size)
     "region": ("/vep/human/region", "variants", 200),

@@ -201,6 +201,11 @@ def _ba1(s: dict[str, Any], row: Row) -> str | None:
     return None
 
 
+def is_ba1_excluded(row: Row) -> bool:
+    """Return True when ``row`` matches any released expert panel's BA1 exclusion list for its gene."""
+    return any(_excluded(s["ba1"], row) for s in specifications(row.get("gene")) if s.get("ba1"))
+
+
 def ba1_above_5pct(gene: str | None) -> float | None:
     """The BA1 threshold when every specification of the gene sets it above 5% (VWF, ABCA4), else None.
 
@@ -269,3 +274,164 @@ def notes(row: Row) -> list[str]:
     """One note per specification covering the row's gene, on what differs from the tool's evidence."""
     specs = specifications(row.get("gene"))
     return [n for s in specs if (n := note(s, row, len(specs) > 1))]
+
+
+def _panel_pm2_code(spec: dict[str, Any] | None) -> str:
+    """Return 'PM2_Moderate' if the specification uses PM2 only at Moderate, else 'PM2_Supporting'."""
+    allowed = (spec or {}).get("allowed", {}).get("PM2") or []
+    return "PM2_Moderate" if allowed == ["Moderate"] else "PM2_Supporting"
+
+
+def _step_down(pts: int, allowed_points: list[int]) -> int:
+    """Return the highest allowed strength <= ``pts``, or 0 when none is allowed."""
+    ok = [p for p in allowed_points if p <= pts]
+    return max(ok) if ok else 0
+
+
+def apply(row: Row) -> bool:
+    """Apply ClinGen expert-panel (VCEP) specifications directly to a row's ACMG evidence in place.
+
+    For the ten panels whose PP3/BP4, PM2 and BA1 rules are encoded in :mod:`missensexplorer.vcep_rules`
+    (35 genes covering 55% of ClinGen eRepo missense classifications), those rules replace the generic
+    PP3/BP4, PM2 and (for non-FAF thresholds) BA1 evidence. For all other covered genes (138 genes across
+    127 released ClinGen CSpec specifications), PP3/BP4 are withheld when every specification forbids them
+    for missense variants, and capped to the highest strength allowed when every specification agrees on a
+    stricter cap (eliminating uncapped PP3_Strong over-calling).
+
+    Args:
+        row: One results row with ``gene``, ``acmg_pp3_bp4``, ``acmg_points``, ``acmg_pm2`` and
+            ``population_frequency`` already populated.
+
+    Returns:
+        True when any ACMG field on ``row`` was modified by a VCEP specification.
+    """
+    from . import acmg
+
+    gene = str(row.get("gene") or "")
+    specs = specifications(gene)
+    if not specs:
+        return False
+    changed = False
+    rule = vcep_rules.RULES.get(gene)
+    if rule is not None:
+        spec = next(
+            (
+                s
+                for s in specs
+                if rule.get("spec") in (s["id"], "RASopathy") and str(s["panel"]).startswith(rule["panel"])
+            ),
+            specs[0],
+        )
+        changed = _apply_encoded_rule(row, rule, spec, acmg) or changed
+        score_col = rule.get("score")
+        if score_col and _num(row.get(score_col)) is None:
+            # e.g. open-licence mode (no REVEL): still enforce the specification's PP3/BP4 cap
+            changed = _apply_cspec_caps(row, specs) or changed
+        return changed
+    return _apply_cspec_caps(row, specs)
+
+
+def _apply_encoded_rule(row: Row, rule: dict[str, Any], spec: dict[str, Any], acmg_mod: Any) -> bool:
+    """Apply a hand-encoded VCEP rule (vcep_rules.RULES) to PP3/BP4, PM2 and non-FAF BA1."""
+    changed = False
+    panel = f"{rule['panel']} VCEP"
+    c = vcep_rules.panel_rule_codes(row, rule)
+    is_missense = "missense_variant" in str(row.get("consequence") or "") or row.get("acmg_pp3_bp4") is not None
+    if is_missense:
+        score_col = rule.get("score")
+        s = _num(row.get(score_col)) if score_col else None
+        sp = _num(row.get("spliceai_max"))
+        if score_col is None:
+            row["acmg_pp3_bp4"] = f"none (withheld: {panel} does not use PP3/BP4 for missense variants)"
+            row["acmg_points"] = 0
+            changed = True
+        elif c["PP3"]:
+            pts = int(c["PP3"])
+            if s is not None and not (
+                rule.get("pp3_spliceai") is not None
+                and sp is not None
+                and sp >= rule["pp3_spliceai"]
+                and all(s < t for t, *_ in rule.get("pp3", []))
+            ):
+                basis = f"REVEL {s:.3f}"
+            else:
+                basis = f"SpliceAI {sp:.2f}" if sp is not None else "panel rule"
+            row["acmg_pp3_bp4"] = f"PP3_{NAMES[pts]} ({panel}; {basis})"
+            row["acmg_points"] = pts
+            changed = True
+        elif c["BP4"] and s is not None:
+            pts = int(c["BP4"])
+            row["acmg_pp3_bp4"] = f"BP4_{NAMES[pts]} ({panel}; REVEL {s:.3f})"
+            row["acmg_points"] = -pts
+            changed = True
+        elif s is not None:
+            row["acmg_pp3_bp4"] = f"none ({panel}; REVEL {s:.3f}, indeterminate)"
+            row["acmg_points"] = 0
+            changed = True
+    if rule.get("pm2"):
+        pm2_text = str(row.get("acmg_pm2") or "")
+        af = _num(row.get("gnomad_popmax_af"))
+        no_data = af is None and "absent from gnomAD" not in pm2_text
+        if c["PM2"]:
+            code = _panel_pm2_code(spec)
+            why = "absent from gnomAD" if af is None else f"grpmax {_pct(af)}"
+            if "few reads there" in pm2_text:
+                why += "; few reads there: check"
+            row["acmg_pm2"] = f"{code} ({panel}; {why})"
+            changed = True
+        elif not no_data:
+            why = (
+                "absent from gnomAD, but panel requires 20x coverage"
+                if "few reads there" in pm2_text and rule.get("pm2_coverage")
+                else f"grpmax {_pct(af)}"
+                if af is not None
+                else "threshold not met"
+            )
+            row["acmg_pm2"] = f"not met ({panel}; {why})"
+            changed = True
+    if c["BA1"] and not acmg_mod.ba1_exception(row) and not is_ba1_excluded(row):
+        af = _num(row.get("gnomad_popmax_af"))
+        if af is not None and not vcep_rules._ba1_on_faf(row, rule):
+            row["population_frequency"] = f"common: BA1 ({panel}; grpmax {_pct(af)})"
+            changed = True
+    return changed
+
+
+def _apply_cspec_caps(row: Row, specs: list[dict[str, Any]]) -> bool:
+    """Apply unambiguous CSpec PP3/BP4 exclusions and strength caps when all specs for a gene agree."""
+    pts_val = _num(row.get("acmg_points"))
+    if pts_val is None or int(pts_val) == 0:
+        return False
+    pts = int(pts_val)
+    crit = "PP3" if pts > 0 else "BP4"
+    mag = abs(pts)
+    text = str(row.get("acmg_pp3_bp4") or "")
+    shown = text.split("(", 1)[1].rstrip(")") if "(" in text else text
+    # All specifications for this gene forbid this criterion for missense variants
+    if all(crit in s.get("not_missense", {}) or s["allowed"].get(crit) == [] for s in specs):
+        label = _short(specs[0]["panel"]) if len(specs) == 1 else "gene VCEPs"
+        row["acmg_pp3_bp4"] = f"none ({shown}; withheld: {label} does not use {crit} for missense variants)"
+        row["acmg_points"] = 0
+        return True
+    # Only cap when every specification defines allowed levels for this criterion (and none forbids it)
+    allowed_sets: list[list[int]] = []
+    for s in specs:
+        if crit in s.get("not_missense", {}):
+            return False
+        al = s["allowed"].get(crit)
+        if not al:
+            return False
+        allowed_sets.append(sorted(POINTS[a] for a in al))
+    # Conservative cap across specs: allow only up to the maximum permitted by every spec
+    capped_each = [_step_down(mag, lvls) for lvls in allowed_sets]
+    new_mag = min(capped_each)
+    if new_mag < mag:
+        label = _short(specs[0]["panel"]) if len(specs) == 1 else "gene VCEPs"
+        if new_mag == 0:
+            row["acmg_pp3_bp4"] = f"none ({shown}; withheld by {label})"
+            row["acmg_points"] = 0
+        else:
+            row["acmg_pp3_bp4"] = f"{crit}_{NAMES[new_mag]} ({shown}; capped by {label})"
+            row["acmg_points"] = new_mag if pts > 0 else -new_mag
+        return True
+    return False

@@ -27,7 +27,7 @@ from .aa import AA3_TO_1, substitution_profile
 from .api import ENSEMBL, ApiError, Http, OfflineError, SourceStatus, ensembl_release
 from .cache import Cache, NullCache
 from .inputs import CHROMS, ParsedInput, VariantInput, _assembly_from_header, parse_text, read_file, region_query
-from .vep import BASE_PARAMS, DETAIL_CONSEQUENCES, PREDICTOR_PARAMS, Vep, on_canonical
+from .vep import BASE_PARAMS, DETAIL_CONSEQUENCES, OPEN_PREDICTOR_PARAMS, PREDICTOR_PARAMS, Vep, on_canonical
 from .vep_local import LocalVep
 
 log = logging.getLogger(__name__)
@@ -66,6 +66,8 @@ CLINVAR_ORDER = [
 # Calibrated thresholds (Pejaver et al., AJHG 2022) for PP3/BP4 "supporting" evidence.
 REVEL_DAMAGING, REVEL_BENIGN = 0.644, 0.290
 CADD_DAMAGING, CADD_BENIGN = 25.3, 22.7
+# AlphaMissense published pathogenicity cut-offs (Cheng et al., Science 2023), used in open-licence mode.
+AM_DAMAGING, AM_BENIGN = 0.564, 0.340
 
 COLUMNS = [
     "input",
@@ -134,6 +136,7 @@ COLUMNS = [
     "plddt",
     "plddt_class",
     "alphafold_model",
+    "structural_3d",
     "protein_function",
     "clinvar",
     "clinvar_review",
@@ -155,6 +158,7 @@ COLUMNS = [
     "variant_class",
     "transcript",
     "mane_select",
+    "mane_plus_clinical",
     "canonical",
     "protein_id",
     "exon",
@@ -188,7 +192,16 @@ class PredictOptions:
         vep_args: extra local VEP arguments, e.g. plugin data files
         offline: never use the internet (local VEP only; no ClinVar/UniProt/AlphaFold)
         common_af: gnomAD grpmax at/above which damaging/uncertain calls become benign (None = off)
-        acmg_source: PP3/BP4 from: model (own ClinGen-method calibration) | revel (ClinGen's)
+        acmg_source: PP3/BP4 from: model (own ClinGen-method calibration) | revel (ClinGen's) | alphamissense
+            (ClinGen's AlphaMissense intervals, Bergquist et al. 2025)
+        apply_vcep: apply ClinGen expert-panel (VCEP) rules and PP3/BP4 caps directly to ACMG criteria
+            (encoded rules for the 10 largest panels; CSpec exclusions and caps across all 138 covered genes)
+        open_licence: commercial-safe mode: omit non-commercial predictors (REVEL, CADD, SpliceAI) and use
+            only open-licence AlphaMissense (CC BY 4.0) and EVE/popEVE
+        structure_3d: download AlphaFold PDB coordinates and compute 3D residue burial and proximity to
+            UniProt functional sites (<= 8 A)
+        mane_plus_clinical: also report MANE Plus Clinical transcripts alongside MANE Select (recovers
+            coding consequences on clinically distinct isoforms such as CDKN2A p14ARF vs p16INK4a)
         gnomad_check: ask gnomAD directly about variants Ensembl gives no frequency (PM2)
         oncogenicity: somatic oncogenicity points (ClinGen/CGC/VICC) from cancerhotspots.org, the IntOGen
             driver genes, CIViC and ClinVar oncogenicity classifications, and CIViC's clinical evidence
@@ -214,6 +227,10 @@ class PredictOptions:
     offline: bool = False
     common_af: float | None = 0.05
     acmg_source: str = "model"
+    apply_vcep: bool = False
+    open_licence: bool = False
+    structure_3d: bool = False
+    mane_plus_clinical: bool = False
     gnomad_check: bool = True
     oncogenicity: bool = False
     workers: int = 4
@@ -467,18 +484,20 @@ def _votes(row: Row) -> tuple[list[str], list[str], list[str]]:
     return dmg, ben, detail
 
 
-def classify(row: Row, terms: set[str]) -> tuple[str, float | None, str]:
+def classify(row: Row, terms: set[str], *, open_licence: bool = False) -> tuple[str, float | None, str]:
     """Return (prediction label, effect score 0-1, human-readable basis).
 
     Args:
         row: a pipeline row or a results-table row (NaN counts as missing).
         terms: the row's VEP consequence terms.
+        open_licence: True in commercial-safe mode (REVEL, CADD and SpliceAI omitted; uses AlphaMissense
+            and EVE/popEVE only).
 
     Returns:
         The label (see :func:`prediction_status` for how labels are grouped), the effect score (None when
         no score applies) and the evidence behind the call.
     """
-    sp = _num(row.get("spliceai_max"))
+    sp = None if open_licence else _num(row.get("spliceai_max"))
     if terms & LOF_TERMS:
         if terms & {"stop_gained", "frameshift_variant"}:
             kind = "truncating"
@@ -487,17 +506,37 @@ def classify(row: Row, terms: set[str]) -> tuple[str, float | None, str]:
         else:
             kind = "start codon lost"
         basis = [x for x in (row.get("nmd"), row.get("_truncation")) if x]
+        if kind == "truncating" and "escape" in str(row.get("nmd") or ""):
+            plen, ppos = _num(row.get("protein_length")), _num(row.get("protein_position"))
+            if plen and ppos and (plen - ppos + 1) / plen <= 0.10:
+                basis.append("removes <= 10% of the protein (check C-terminal function before assuming LoF)")
         return f"Loss of function ({kind})", 1.0, "; ".join(basis) or "HIGH impact consequence"
     if "missense_variant" in terms:
-        return _classify_missense(row, sp)
+        return _classify_missense(row, sp, open_licence=open_licence)
     if terms & INFRAME_TERMS:
-        cd = _num(row.get("cadd_phred"))
+        cd = None if open_licence else _num(row.get("cadd_phred"))
+        cadd_basis = (
+            f"CADD {cd:.1f}"
+            if cd is not None
+            else "CADD omitted (open-licence mode)"
+            if open_licence
+            else "no scores available"
+        )
         if cd is not None and cd >= CADD_DAMAGING:
-            return "Protein-altering in-frame (likely damaging)", 0.75, f"CADD {cd:.1f}"
+            extra = f"; SpliceAI {sp:.2f} (may also affect splicing)" if sp is not None and sp >= 0.2 else ""
+            return "Protein-altering in-frame (likely damaging)", 0.75, cadd_basis + extra
+        if sp is not None and sp >= 0.5:
+            return "Likely splice-altering", round(sp, 2), f"SpliceAI {sp:.2f} | {cadd_basis}"
+        if sp is not None and sp >= 0.2:
+            return (
+                "Protein-altering in-frame",
+                max(0.5 if cd is None else 0.25, round(sp, 2)),
+                f"{cadd_basis}; SpliceAI {sp:.2f} (possible splice effect)",
+            )
         return (
             "Protein-altering in-frame",
             0.5 if cd is None else 0.25,
-            f"CADD {cd:.1f}" if cd is not None else "no scores available",
+            cadd_basis,
         )
     if sp is not None and sp >= 0.5:
         return "Likely splice-altering", round(sp, 2), f"SpliceAI {sp:.2f}"
@@ -514,15 +553,38 @@ def classify(row: Row, terms: set[str]) -> tuple[str, float | None, str]:
     return "Non-coding / no protein change", None, ""
 
 
-def _classify_missense(row: Row, sp: float | None) -> tuple[str, float | None, str]:
-    """Classify a missense variant with the model, or with a weighted predictor vote when it has no score."""
+def _classify_missense(row: Row, sp: float | None, *, open_licence: bool = False) -> tuple[str, float | None, str]:
+    """Classify a missense variant with the model, or with open-licence predictors / weighted vote.
+
+    Splicing safety: a missense variant with a strong SpliceAI signal (>= 0.5) is never left as benign or
+    uncertain (elevated to ``Likely splice-altering`` while keeping the protein-level call in ``basis``), and
+    a moderate SpliceAI signal (>= 0.2) prevents a ``Likely benign`` call.
+    """
+    if open_licence:
+        open_row = {k: v for k, v in row.items() if k not in ("revel", "cadd_phred", "spliceai_max")}
+        dmg, ben, detail = _votes(open_row)
+        basis = "; ".join(detail)
+        am = _num(open_row.get("alphamissense"))
+        if am is not None:
+            pe = _num(open_row.get("popeve"))
+            extra = f", popEVE {pe:.2f}" if pe is not None else ""
+            if am >= AM_DAMAGING:
+                label = "Likely damaging"
+            elif am <= AM_BENIGN:
+                label = "Likely benign"
+            else:
+                label = "Uncertain (intermediate scores)"
+            summary = f"open-licence AlphaMissense {am:.2f}{extra}"
+            return label, round(am, 2), f"{summary} | {basis}" if basis else summary
+        return _classify_by_vote(open_row, dmg, ben, basis)
     dmg, ben, detail = _votes(row)
     basis = "; ".join(detail)
     if sp is not None and sp >= 0.2:
-        basis += f"; SpliceAI {sp:.2f} (may also affect splicing)"
+        basis = f"{basis}; SpliceAI {sp:.2f} (may also affect splicing)" if basis else f"SpliceAI {sp:.2f}"
     # Main path: logistic regression over the scores (model.py), trained on ClinVar; it beat
     # the vote on held-out genes (benchmarks/results/clinvar_benchmark.md).
     ms = model.score(row)
+    res_score: float | None
     if ms is not None:
         dm, bm = [x for x in dmg if x in MODERN], [x for x in ben if x in MODERN]
         if ms.p >= model.DAMAGING:
@@ -534,8 +596,31 @@ def _classify_missense(row: Row, sp: float | None) -> tuple[str, float | None, s
         else:
             label = "Uncertain (intermediate scores)"
         summary = f"{model.describe(ms)}; {len(dm)} damaging / {len(bm)} benign predictors"
-        return label, round(ms.p, 2), f"{summary} | {basis}"
-    return _classify_by_vote(row, dmg, ben, basis)
+        res_label, res_score, res_basis = label, round(ms.p, 2), f"{summary} | {basis}"
+    else:
+        res_label, res_score, res_basis = _classify_by_vote(row, dmg, ben, basis)
+    return _apply_missense_splice(res_label, res_score, res_basis, sp)
+
+
+def _apply_missense_splice(
+    label: str, score: float | None, basis: str, sp: float | None
+) -> tuple[str, float | None, str]:
+    """Ensure a splice-altering missense variant is not labelled benign (or uncertain when SpliceAI >= 0.5)."""
+    if sp is None or sp < 0.2 or is_damaging(label):
+        return label, score, basis
+    if sp >= 0.5:
+        return (
+            "Likely splice-altering",
+            max(score or 0.0, round(sp, 2)),
+            f"SpliceAI {sp:.2f} (protein-level call: {label}) | {basis}",
+        )
+    if "benign" in label.lower():
+        return (
+            "Uncertain (possible splice effect)",
+            max(score or 0.0, round(sp, 2)),
+            f"SpliceAI {sp:.2f} (protein-level call: {label}) | {basis}",
+        )
+    return label, score, basis
 
 
 def _classify_by_vote(row: Row, dmg: list[str], ben: list[str], basis: str) -> tuple[str, float | None, str]:
@@ -610,10 +695,10 @@ def apply_frequency(label: str, basis: str, grpmax: float | None, common_af: flo
         The (label, basis) pair, changed only when the rule applies.
     """
     af = _num(grpmax)
-    if not common_af or af is None or af < common_af or prediction_status(label) not in ("Damaging", "Uncertain"):
+    if not common_af or af is None or af <= common_af or prediction_status(label) not in ("Damaging", "Uncertain"):
         return label, basis
     note = (
-        f"common in gnomAD: grpmax {af * 100:.2g}% >= {common_af * 100:g}% (protein-level call: {label}); "
+        f"common in gnomAD: grpmax {af * 100:.2g}% > {common_af * 100:g}% (protein-level call: {label}); "
         "frequent variants can still cause recessive or founder disease"
     )
     return "Likely benign (common in population)", f"{note} | {basis}"
@@ -647,8 +732,36 @@ def _nmd(exon: str | None, terms: set[str], intron: str | None = None) -> str | 
 # --------------------------------------------------------------------------- rows
 
 
+def _pick_clinical_transcripts(tcs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep MANE Select and MANE Plus Clinical transcripts per (gene, allele), else canonical or first.
+
+    Used when VEP is queried without ``pick_allele_gene`` (``mane_plus_clinical=True``) so clinically
+    distinct secondary isoforms (e.g. CDKN2A p14ARF alongside p16INK4a) are retained without flooding
+    the table with non-clinical transcripts.
+    """
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for tc in tcs:
+        key = (str(tc.get("gene_symbol") or tc.get("gene_id") or ""), str(tc.get("variant_allele") or ""))
+        grouped.setdefault(key, []).append(tc)
+    picked: list[dict[str, Any]] = []
+    for items in grouped.values():
+        mane = [tc for tc in items if tc.get("mane_select") or tc.get("mane_plus_clinical")]
+        if mane:
+            picked.extend(mane)
+        else:
+            canon = [tc for tc in items if tc.get("canonical")]
+            picked.append(canon[0] if canon else items[0])
+    return picked
+
+
 def _rows_for_variant(
-    v: VariantInput, results: list[dict[str, Any]], assembly: str, genes: set[str] | None, include_noncoding: bool
+    v: VariantInput,
+    results: list[dict[str, Any]],
+    assembly: str,
+    genes: set[str] | None,
+    include_noncoding: bool,
+    *,
+    mane_plus_clinical: bool = False,
 ) -> list[Row]:
     """Turn VEP's results for one input into table rows: one per transcript consequence kept.
 
@@ -659,6 +772,8 @@ def _rows_for_variant(
         genes: keep only consequences in these genes (upper case); None keeps all.
         include_noncoding: also keep consequences outside DETAIL_CONSEQUENCES, and report results
             without any transcript.
+        mane_plus_clinical: when True, select MANE Select + MANE Plus Clinical transcripts per gene
+            from full VEP transcript lists.
 
     Returns:
         Rows with the private keys ``_terms`` (consequence terms), ``_protein_end``, ``_spdi``, ``_vcvs``
@@ -672,6 +787,8 @@ def _rows_for_variant(
         if strand == -1 and g_ref:
             g_ref = revcomp(g_ref)
         tcs = r.get("transcript_consequences") or []
+        if mane_plus_clinical and tcs:
+            tcs = _pick_clinical_transcripts(tcs)
         coloc = r.get("colocated_variants") or []
         base: Row = {
             "input": v.raw,
@@ -752,6 +869,7 @@ def _add_transcript(row: Row, tc: dict[str, Any], terms: set[str]) -> None:
             or (f"{ref_aa}{tc.get('protein_start')}{alt_aa}" if ref_aa and alt_aa else None),
             "transcript": tc.get("transcript_id"),
             "mane_select": tc.get("mane_select"),
+            "mane_plus_clinical": tc.get("mane_plus_clinical"),
             "canonical": bool(tc.get("canonical")),
             "protein_id": tc.get("protein_id"),
             "uniprot": acc.split(".")[0] if acc else None,
@@ -1019,6 +1137,7 @@ class _Lookups:
     gnomad_info: dict[int, dict[str, Any]] = field(default_factory=dict)
     uniprot: dict[str, dict[str, Any]] = field(default_factory=dict)
     alphafold: dict[str, dict[str, Any]] = field(default_factory=dict)
+    alphafold_pdbs: dict[str, str] = field(default_factory=dict)
     protein_seqs: dict[str, str] = field(default_factory=dict)
     onco_data: onco.Data | None = None
     onco_refs: dict[int, list[onco.Reference]] = field(default_factory=dict)
@@ -1109,7 +1228,7 @@ def predict(
         if found.onco_data is not None:
             ctx.data_versions.update(found.onco_data.versions)
         found.gnomad_need, found.gnomad_info = _check_gnomad(ctx, rows)
-        found.uniprot, found.alphafold, found.protein_seqs = _fetch_protein_context(ctx, rows)
+        found.uniprot, found.alphafold, found.alphafold_pdbs, found.protein_seqs = _fetch_protein_context(ctx, rows)
         sequences = _finish_rows(ctx, rows, found)
         return _result(ctx, parsed, rows, errors, sequences, found)
     finally:
@@ -1299,6 +1418,13 @@ def _vep_queries(parsed: ParsedInput) -> dict[str, list[str]]:
     return queries
 
 
+def _base_params(ctx: _Context) -> dict[str, int]:
+    """VEP base parameters; omit ``pick_allele_gene`` when MANE Plus Clinical transcripts are requested."""
+    if ctx.opt.mane_plus_clinical:
+        return {k: v for k, v in BASE_PARAMS.items() if k != "pick_allele_gene"}
+    return dict(BASE_PARAMS)
+
+
 def _annotate(
     ctx: _Context, queries: dict[str, list[str]]
 ) -> tuple[dict[tuple[str, str], dict[str, Any]], set[tuple[str, str]]]:
@@ -1329,7 +1455,7 @@ def _annotate(
         vep = Vep(ctx.http, ctx.cache, ctx.assembly, workers=ctx.opt.workers, release=ctx.release, status=ctx.status)
         n_rest = sum(len(set(q)) for q in rest_queries.values())
         if not ctx.opt.predictors:
-            answers.update(vep.annotate(rest_queries, BASE_PARAMS, ctx.say, "Annotating variants (VEP)"))
+            answers.update(vep.annotate(rest_queries, _base_params(ctx), ctx.say, "Annotating variants (VEP)"))
         elif n_rest <= 200:
             part, no_predictors = _annotate_one_pass(ctx, vep, rest_queries)
             answers.update(part)
@@ -1343,7 +1469,9 @@ def _annotate_one_pass(
     ctx: _Context, vep: Vep, queries: dict[str, list[str]]
 ) -> tuple[dict[tuple[str, str], dict[str, Any]], set[tuple[str, str]]]:
     """Annotate with the predictor plugins; retry without them the queries whose request failed."""
-    full = {**BASE_PARAMS, **PREDICTOR_PARAMS}
+    base_params = _base_params(ctx)
+    pred_params = OPEN_PREDICTOR_PARAMS if ctx.opt.open_licence else PREDICTOR_PARAMS
+    full = {**base_params, **pred_params}
     no_predictors: set[tuple[str, str]] = set()
     part = vep.annotate(queries, full, ctx.say, "Annotating + predictors (VEP)", source="Ensembl VEP + predictors")
     retry: dict[str, list[str]] = {}
@@ -1351,7 +1479,7 @@ def _annotate_one_pass(
         if val.get("service_error"):
             retry.setdefault(kind, []).append(q)
     if retry:  # plugins are the usual culprit: try again without them
-        base = vep.annotate(retry, BASE_PARAMS, ctx.say, "Retrying without predictors")
+        base = vep.annotate(retry, base_params, ctx.say, "Retrying without predictors")
         for k, val in base.items():
             if "results" in val:
                 part[k] = val
@@ -1366,9 +1494,11 @@ def _annotate_two_passes(
 
     Used for more than 200 queries. A query whose scoring request fails keeps its base annotation.
     """
-    full = {**BASE_PARAMS, **PREDICTOR_PARAMS}
+    base_params = _base_params(ctx)
+    pred_params = OPEN_PREDICTOR_PARAMS if ctx.opt.open_licence else PREDICTOR_PARAMS
+    full = {**base_params, **pred_params}
     no_predictors: set[tuple[str, str]] = set()
-    part = vep.annotate(queries, BASE_PARAMS, ctx.say, "Annotating variants (VEP, fast pass)")
+    part = vep.annotate(queries, base_params, ctx.say, "Annotating variants (VEP, fast pass)")
     detail: dict[str, list[str]] = {}
     for (kind, q), val in part.items():
         if any(_needs_predictors(r, ctx.genes) for r in val.get("results", [])):
@@ -1608,7 +1738,14 @@ def _build_rows(
         if "error" in val:
             errors.append({"input": v.raw, "source": v.source, "error": val["error"]})
             continue
-        vrows = _rows_for_variant(v, val.get("results", []), ctx.assembly, gene_set, ctx.opt.include_noncoding)
+        vrows = _rows_for_variant(
+            v,
+            val.get("results", []),
+            ctx.assembly,
+            gene_set,
+            ctx.opt.include_noncoding,
+            mane_plus_clinical=ctx.opt.mane_plus_clinical,
+        )
         if not vrows and _protein_change_of_kept_gene(v, gene_set):
             errors.append({"input": v.raw, "source": v.source, "error": OUTSIDE_CODING})
             continue
@@ -1631,6 +1768,9 @@ def _build_rows(
                 notes.append(ref_note[v.query])
             if (v.kind, v.query) in no_predictors:
                 notes.append("predictors unavailable (service error; run again to retry)")
+            if ctx.opt.open_licence:
+                for col in ("revel", "cadd_phred", "spliceai_max"):
+                    r[col] = None
             r["notes"] = "; ".join(notes) or None
         rows.extend(vrows)
     return rows, errors
@@ -1675,8 +1815,8 @@ def _search_same_residue(
         found in it, for the rows whose search and records were obtained.
     """
     windows = {i: w for i, r in enumerate(rows) if (w := residue.window(r))}
-    # ClinVar names its variants on the MANE Select transcript: without one (GRCh37) nothing can be compared
-    searched = {i: w for i, w in windows.items() if rows[i].get("mane_select")}
+    # ClinVar names its variants on MANE Select (or MANE Plus Clinical): without one (GRCh37) nothing can be compared
+    searched = {i: w for i, w in windows.items() if rows[i].get("mane_select") or rows[i].get("mane_plus_clinical")}
     residue_refs: dict[int, list[residue.Reference]] = {}
     if searched and ctx.opt.clinvar and ctx.net:
         ctx.say("ClinVar: same residue", 0, 1)
@@ -1708,7 +1848,7 @@ def _oncogenicity_lookups(
     ctx.say("Oncogenicity (hotspots, IntOGen, CIViC)", 0, 1)
     data = onco.load(ctx.http, ctx.cache, ctx.status)
     refs: dict[int, list[onco.Reference]] = {}
-    searched = {i: w for i, w in windows.items() if rows[i].get("mane_select")}
+    searched = {i: w for i, w in windows.items() if rows[i].get("mane_select") or rows[i].get("mane_plus_clinical")}
     if searched and ctx.opt.clinvar:
         found = cv.search_oncogenicity_windows(ctx.http, ctx.cache, list(searched.values()), ctx.assembly, ctx.status)
         recs = cv.fetch(ctx.http, ctx.cache, {v for w in found.values() for v in w}, status=ctx.status)
@@ -1761,6 +1901,8 @@ def _check_gnomad(
                 gnomad_info[i] = got[k]
                 if got[k]["found"]:
                     rows[i]["gnomad_af"], rows[i]["gnomad_popmax_af"] = got[k]["af"], got[k]["grpmax"]
+                    if got[k].get("grpmax_2000") is not None:
+                        rows[i]["_grpmax_2000"] = (got[k]["grpmax_2000"], got[k].get("grpmax_2000_an"))
         for i, k in common.items():
             if k in got and got[k].get("grpmax_2000") is not None:
                 rows[i]["_grpmax_2000"] = (got[k]["grpmax_2000"], got[k].get("grpmax_2000_an"))
@@ -1772,15 +1914,16 @@ def _check_gnomad(
 
 def _fetch_protein_context(
     ctx: _Context, rows: list[Row]
-) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, str]]:
-    """Fetch UniProt entries, AlphaFold models and Ensembl protein sequences for the protein-level rows.
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, str], dict[str, str]]:
+    """Fetch UniProt entries, AlphaFold models (and optional 3D PDBs) and Ensembl protein sequences.
 
     Returns:
-        UniProt accession -> entry, UniProt accession -> AlphaFold info, and Ensembl protein ID (without
-        version) -> sequence; each empty when its option is off or the run is offline.
+        UniProt accession -> entry, UniProt accession -> AlphaFold info, UniProt accession -> AlphaFold PDB
+        text (when ``structure_3d`` is enabled), and Ensembl protein ID (without version) -> sequence.
     """
     uni: dict[str, dict[str, Any]] = {}
     afd: dict[str, dict[str, Any]] = {}
+    pdbs: dict[str, str] = {}
     seqs: dict[str, str] = {}
     prot_rows = [r for r in rows if r.get("protein_position")]
     if prot_rows and ctx.opt.protein_context and ctx.net:
@@ -1793,6 +1936,10 @@ def _fetch_protein_context(
         accs = {r["uniprot"] for r in prot_rows if r.get("uniprot")}
         uni = prot.fetch_uniprot(ctx.http, ctx.cache, accs, workers=ctx.opt.workers, status=ctx.status)
         afd = prot.fetch_alphafold(ctx.http, ctx.cache, accs, workers=ctx.opt.workers, status=ctx.status)
+        if ctx.opt.structure_3d and afd:
+            ctx.say("3D structure (AlphaFold PDB)", 0, 1)
+            pdbs = prot.fetch_alphafold_pdb(ctx.http, ctx.cache, afd, workers=ctx.opt.workers, status=ctx.status)
+            ctx.say("3D structure (AlphaFold PDB)", 1, 1)
         ctx.say("Protein context (UniProt, AlphaFold)", 1, 1)
     elif prot_rows and ctx.opt.protein_context:
         ctx.status.skip("UniProt", "offline")
@@ -1801,7 +1948,7 @@ def _fetch_protein_context(
         seqs = prot.fetch_protein_sequences(
             ctx.http, ctx.cache, {r.get("protein_id") for r in prot_rows}, ctx.assembly, status=ctx.status
         )
-    return uni, afd, seqs
+    return uni, afd, pdbs, seqs
 
 
 def _finish_rows(ctx: _Context, rows: list[Row], found: _Lookups) -> dict[int, dict[str, str]]:
@@ -1878,6 +2025,11 @@ def _add_protein_features(
         r["plddt_class"] = prot.plddt_class(r["plddt"])
         if af and af.get("available"):
             r["alphafold_model"] = af.get("entry_id")
+        pdb = found.alphafold_pdbs.get(r["uniprot"])
+        if pdb:
+            m3d = prot.structure_metrics_at(pdb, pos, entry)
+            if m3d.get("structural_3d"):
+                r["structural_3d"] = m3d["structural_3d"]
         if not same:
             notes.append("UniProt canonical isoform differs from transcript; features mapped by local sequence match")
     else:
@@ -1885,8 +2037,11 @@ def _add_protein_features(
 
 
 def _population_frequency(r: Row) -> str | None:
-    """The row's population frequency label; BA1 follows its gene's expert panels where they set it above 5%."""
+    """The row's population frequency label; BA1 respects panel exclusion lists and panel thresholds above 5%."""
     label = acmg.frequency(r)
+    af = _num(r.get("gnomad_popmax_af"))
+    if af is not None and af >= acmg.BS1_AF and vcep.is_ba1_excluded(r) and not acmg.ba1_exception(r):
+        return f"frequent, but on an expert panel's BA1 exclusion list (grpmax {acmg._pct(af)})"
     if str(label or "").startswith("common: BA1") and (t := vcep.ba1_above_5pct(r.get("gene"))):
         # the gene's expert panels set BA1 above 5% (Ghosh et al.: BA1 at 5% only without a gene-specific rule)
         g = acmg.ba1_grpmax(r) or 0.0
@@ -1907,10 +2062,11 @@ def _common_af(r: Row, common: float | None) -> float | None:
 
 def _add_verdict(ctx: _Context, i: int, r: Row, terms: set[str], notes: list[str], found: _Lookups) -> None:
     """Add the prediction, the ACMG evidence and the population frequency to row ``i``."""
-    label, score, basis = classify(r, terms)
+    label, score, basis = classify(r, terms, open_licence=ctx.opt.open_licence)
     r.pop("_truncation", None)
     if "missense_variant" in terms:
-        r["acmg_pp3_bp4"], r["acmg_points"] = acmg.computational(r, ctx.opt.acmg_source)
+        src = "alphamissense" if ctx.opt.open_licence else ctx.opt.acmg_source
+        r["acmg_pp3_bp4"], r["acmg_points"] = acmg.computational(r, src, open_licence=ctx.opt.open_licence)
     if i in found.windows:
         r["acmg_ps1_pm5"] = _ps1_pm5(ctx, i, r, found)
         chrom, start, end = found.windows[i]
@@ -1922,11 +2078,13 @@ def _add_verdict(ctx: _Context, i: int, r: Row, terms: set[str], notes: list[str
         notes.append("gnomAD check unavailable (service error)")
     r["population_frequency"] = _population_frequency(r)
     r.pop("_gnomad")
-    if "missense_variant" in terms and (ms := model.score(r)) is not None:
+    if not ctx.opt.open_licence and "missense_variant" in terms and (ms := model.score(r)) is not None:
         r["score_with_frequency"] = model.with_frequency(ms.p, r.get("gnomad_popmax_af"))
+    if ctx.opt.apply_vcep:
+        vcep.apply(r)
     r["acmg_codes"] = acmg.codes(r)
     acmg_notes = [n for n in (acmg.overlap_note(r),) if n]
-    if r.get("acmg_codes") or r.get("acmg_pp3_bp4"):
+    if r.get("acmg_codes") or r.get("acmg_pp3_bp4") or ctx.opt.apply_vcep:
         r["vcep_specification"] = vcep.describe(r.get("gene"))
         acmg_notes.extend(vcep.notes(r))
     # a panel's BA1 threshold reached on the grpmax allele frequency (not one it applies to the filtering allele
@@ -1937,7 +2095,7 @@ def _add_verdict(ctx: _Context, i: int, r: Row, terms: set[str], notes: list[str
     r["acmg_notes"] = vcep.SEP.join(acmg_notes) or None
     if found.onco_data is not None:
         _add_oncogenicity(r, i, terms, label, found)
-    if not acmg.ba1_exception(r):  # common but pathogenic/uncertain (ClinGen list): no frequency rule
+    if not acmg.ba1_exception(r) and not vcep.is_ba1_excluded(r):  # common but pathogenic/uncertain: no frequency rule
         label, basis = apply_frequency(label, basis, acmg.ba1_grpmax(r), _common_af(r, ctx.opt.common_af))
     r.pop("_grpmax_2000", None)
     r["prediction"], r["effect_score"], r["prediction_basis"] = label, score, basis
@@ -2004,7 +2162,7 @@ def _ps1_pm5(ctx: _Context, i: int, r: Row, found: _Lookups) -> str | None:
     """Return the PS1/PM5 evidence of row ``i``, or why the same residue was not checked."""
     if i in found.residue_refs:
         return residue.evidence(r, found.residue_refs[i])[0]
-    if not r.get("mane_select"):
+    if not (r.get("mane_select") or r.get("mane_plus_clinical")):
         return "not checked (no MANE Select transcript, on which ClinVar names its variants)"
     reason = "ClinVar turned off" if not ctx.opt.clinvar else "offline" if not ctx.net else "ClinVar did not respond"
     return f"not checked ({reason})"

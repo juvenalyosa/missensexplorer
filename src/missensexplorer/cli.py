@@ -88,10 +88,34 @@ def _predict_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--acmg-source",
-        choices=["model", "revel"],
+        choices=["model", "revel", "alphamissense"],
         default="model",
         help="score for ACMG PP3/BP4: the model, with its own calibration by the ClinGen method "
-        "(default), or REVEL with the thresholds ClinGen published (AlphaMissense if no REVEL)",
+        "(default), REVEL with the thresholds ClinGen published (AlphaMissense if no REVEL), or "
+        "AlphaMissense with ClinGen's published thresholds (Bergquist et al. 2025)",
+    )
+    p.add_argument(
+        "--apply-vcep",
+        action="store_true",
+        help="apply ClinGen expert-panel (VCEP) specifications directly to ACMG criteria (encoded rules for the "
+        "10 largest panels; CSpec exclusions and PP3/BP4 strength caps across all 138 covered genes)",
+    )
+    p.add_argument(
+        "--open-licence",
+        action="store_true",
+        help="commercial-safe mode: omit non-commercial predictors (REVEL, CADD, SpliceAI) and use only "
+        "open-licence AlphaMissense (CC BY 4.0) and EVE/popEVE",
+    )
+    p.add_argument(
+        "--structure-3d",
+        action="store_true",
+        help="download AlphaFold PDB coordinates and compute local 3D burial and proximity (<= 8 A) to "
+        "UniProt functional sites",
+    )
+    p.add_argument(
+        "--mane-plus-clinical",
+        action="store_true",
+        help="also report MANE Plus Clinical transcripts alongside MANE Select (e.g. CDKN2A p14ARF and p16INK4a)",
     )
     p.add_argument(
         "--no-gnomad-check",
@@ -180,6 +204,10 @@ def _options(args: argparse.Namespace) -> PredictOptions:
         offline=args.offline,
         common_af=args.common_af or None,
         acmg_source=args.acmg_source,
+        apply_vcep=args.apply_vcep,
+        open_licence=args.open_licence,
+        structure_3d=args.structure_3d,
+        mane_plus_clinical=args.mane_plus_clinical,
         gnomad_check=not args.no_gnomad_check,
         oncogenicity=args.somatic,
     )

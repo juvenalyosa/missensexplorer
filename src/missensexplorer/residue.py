@@ -64,11 +64,14 @@ class Reference:
 
 
 def window(row: Row) -> tuple[str, int, int] | None:
-    """Return the genomic window to search for a missense SNV, or None when PS1/PM5 do not apply to the row.
+    """Return the genomic window to search for a missense SNV or single-codon MNV, or None when PS1/PM5 do not apply.
+
+    Single-codon multi-nucleotide substitutions (e.g. ``BRAF`` c.1798_1799delinsAA, p.Val600Lys) alter one
+    amino acid and can satisfy PS1/PM5 against SNV ClinVar references in the same codon.
 
     Args:
-        row: One results row; reads ``consequence``, ``protein_position``, ``chrom``, ``pos``, ``ref`` and
-            ``alt``.
+        row: One results row; reads ``consequence``, ``protein_position``, ``chrom``, ``pos``, ``ref``, ``alt``,
+            ``ref_aa`` and ``alt_aa``.
 
     Returns:
         ``(chrom, start, end)``, 1-based and inclusive: :data:`WINDOW` bases on each side of the variant.
@@ -76,9 +79,12 @@ def window(row: Row) -> tuple[str, int, int] | None:
     if "missense_variant" not in str(row.get("consequence") or "") or not row.get("protein_position"):
         return None
     ref, alt, pos = str(row.get("ref") or ""), str(row.get("alt") or ""), row.get("pos")
-    if len(ref) != 1 or len(alt) != 1 or not pos:
+    if not pos or not ref or len(ref) != len(alt) or not 1 <= len(ref) <= 3:
         return None
-    return str(row.get("chrom")), int(pos) - WINDOW, int(pos) + WINDOW
+    ref_aa, alt_aa = str(row.get("ref_aa") or ""), str(row.get("alt_aa") or "")
+    if (ref_aa and len(ref_aa) != 1) or (alt_aa and len(alt_aa) != 1):
+        return None
+    return str(row.get("chrom")), int(pos) - WINDOW, int(pos) + len(ref) - 1 + WINDOW
 
 
 def references(row: Row, records: dict[str, dict[str, Any]], assembly: str) -> list[Reference]:
@@ -94,7 +100,7 @@ def references(row: Row, records: dict[str, dict[str, Any]], assembly: str) -> l
     Returns:
         The reference variants, PS1 candidates first, then by level (P before LP), stars and accession.
     """
-    nm = str(row.get("mane_select") or "").split(".")[0]
+    nm = str(row.get("mane_select") or row.get("mane_plus_clinical") or "").split(".")[0]
     pos, ref_aa, alt_aa = row.get("protein_position"), row.get("ref_aa"), row.get("alt_aa")
     own = (str(row.get("chrom")), int(row.get("pos") or 0), str(row.get("ref")), str(row.get("alt")))
     own_cdna = str(row.get("hgvsc") or "").split(":")[-1]  # MANE: Ensembl and RefSeq share c. numbering
