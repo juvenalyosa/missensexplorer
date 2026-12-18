@@ -3,7 +3,7 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.6.0] — 2026-12-18
 
 ### Fixed
 - Missense and in-frame variants with a strong SpliceAI signal (≥ 0.5) are no longer labelled `Likely benign` or `Uncertain`: they are elevated to `Likely splice-altering` while preserving the protein-level call in `prediction_basis`. Moderate SpliceAI signals (0.2–0.5) prevent a `Likely benign` call (`Uncertain (possible splice effect)`). On ClinGen's eRepo benchmark this protects 14 pathogenic/likely pathogenic variants from a `Likely benign` protein-level call.
