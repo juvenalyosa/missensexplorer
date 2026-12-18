@@ -16,7 +16,7 @@ import httpx
 import pandas as pd
 import streamlit as st
 
-from missensexplorer import __version__, acmg, vcep
+from missensexplorer import __version__, acmg, protein, vcep
 from missensexplorer.aa import AA_NAMES
 from missensexplorer.cache import Cache
 from missensexplorer.inputs import vcf_samples
@@ -126,6 +126,32 @@ with st.sidebar:
         False,
         help="Also report secondary clinically relevant isoforms alongside MANE Select (e.g. CDKN2A p14ARF).",
     )
+    freq_choices = {
+        "> 5% in gnomAD → benign (BA1)": 0.05,
+        "> 1% in gnomAD → benign (BS1)": 0.01,
+        "Off (do not use frequency)": 0.0,
+    }
+    freq_label = st.selectbox(
+        "Frequency rule",
+        list(freq_choices),
+        help="A common variant (gnomAD grpmax) becomes benign regardless of protein-level scores "
+        "(ClinGen BA1 exceptions are kept).",
+    )
+    common_af = freq_choices[freq_label] or None
+    acmg_choices = {
+        "Model score (own calibration)": "model",
+        "REVEL (ClinGen thresholds)": "revel",
+        "AlphaMissense (ClinGen thresholds)": "alphamissense",
+    }
+    acmg_label = st.selectbox(
+        "ACMG PP3/BP4 source",
+        list(acmg_choices),
+        index=2 if open_licence else 0,
+        disabled=open_licence,
+        help="Score used for PP3/BP4. Open-licence mode always uses AlphaMissense with ClinGen thresholds "
+        "(Bergquist et al. 2025).",
+    )
+    acmg_source = "alphamissense" if open_licence else acmg_choices[acmg_label]
     workers = st.slider("Parallel requests", 1, 8, 4)
     if st.button("Clear cache", help="Cached API answers make repeated analyses instant (30 days)."):
         with Cache() as cache:
@@ -215,6 +241,8 @@ if run:
             predictors=predictors,
             protein_context=context,
             clinvar=clinvar_on,
+            common_af=common_af,
+            acmg_source=acmg_source,
             oncogenicity=somatic,
             apply_vcep=apply_vcep,
             open_licence=open_licence,
@@ -412,10 +440,18 @@ def _filtered(df: pd.DataFrame) -> pd.DataFrame:
 
 def _results_table(view: pd.DataFrame) -> Any:
     """Show the results table (one selectable row); return its selection state."""
+    has_mane_plus = "mane_plus_clinical" in view.columns and view["mane_plus_clinical"].notna().any()
+    tx_col = (
+        view["transcript"].fillna("")
+        + view.get("mane_plus_clinical", pd.Series("", index=view.index)).map(lambda x: " (MANE+)" if _val(x) else "")
+        if has_mane_plus
+        else pd.Series("", index=view.index)
+    )
     disp = pd.DataFrame(
         {
             "Input": view["input"],
             "Gene": view["gene"],
+            "Transcript": tx_col,
             "Change": view["protein_change"],
             "Consequence": view["consequence"].fillna("").str.replace("_variant", "").str.replace("_", " "),
             "Prediction": view["status"].map(lambda k: STATUS[k][2]) + " " + view["prediction"].fillna(""),
@@ -423,10 +459,12 @@ def _results_table(view: pd.DataFrame) -> Any:
             "With frequency": view["score_with_frequency"],
             "ACMG": view["acmg_codes"].fillna("")
             + view.get("acmg_notes", pd.Series("", index=view.index)).map(lambda x: " ⚠" if _val(x) else ""),
+            "Oncogenicity": view.get("oncogenicity", pd.Series("", index=view.index)),
             "AlphaMissense": view["alphamissense"],
             "REVEL": view["revel"],
             "CADD": view["cadd_phred"],
             "pLDDT": view["plddt"],
+            "3D structure": view.get("structural_3d", pd.Series("", index=view.index)),
             "ClinVar": view["clinvar"].fillna("")
             + view["clinvar_stars"].map(lambda x: " " + "★" * int(x) if _isnum(x) and x > 0 else ""),
             "gnomAD AF": view["gnomad_af"],
@@ -533,6 +571,7 @@ def _why_and_acmg(r: pd.Series) -> None:
 
 # How the PP3/BP4 thresholds were set (acmg.thresholds_used); nothing for rows without PP3/BP4.
 ACMG_THRESHOLDS = {
+    "vcep": "ClinGen expert-panel (VCEP) specification applied. ",
     "model": "Model score, thresholds calibrated by the ClinGen method (this project's calibration). ",
     "clingen": "ClinGen-calibrated thresholds. ",
     None: "",
@@ -609,9 +648,17 @@ def _protein_context(r: pd.Series) -> None:
         facts.append(f"🎯 **Functional site:** {r['key_site']}")
     if _val(r["protein_features"]):
         facts.append(f"**Region:** {r['protein_features']}")
+    if _val(r.get("structural_3d")):
+        facts.append(f"**3D structure:** {r['structural_3d']}")
     if _isnum(r["plddt"]):
         facts.append(f"**AlphaFold pLDDT:** {r['plddt']:.0f} ({r['plddt_class']})")
     st.markdown("\n\n".join(facts) or "_No UniProt context for this transcript._")
+    if _val(r.get("notes")):
+        raw_notes = str(r["notes"])
+        if "same codon" in raw_notes or "does not match" in raw_notes:
+            st.warning(raw_notes, icon="⚠️")
+        else:
+            st.caption(raw_notes)
     if _val(r["uniprot_variants_here"]):
         with st.expander("Known UniProt variants at this residue"):
             for item in str(r["uniprot_variants_here"]).split(" | "):
@@ -695,16 +742,19 @@ def _links(res: PredictionResult, r: pd.Series) -> None:
 
 def _structure(res: PredictionResult, r: pd.Series) -> None:
     """Show the AlphaFold structure with the mutated residue highlighted (downloads the PDB file)."""
-    af = res.alphafold.get(_val(r["uniprot"], "")) if _val(r["uniprot"]) else None
+    acc = _val(r["uniprot"], "")
+    af = res.alphafold.get(acc) if acc else None
     pos = int(r["protein_position"]) if _isnum(r["protein_position"]) else None
     if af and af.get("available") and pos and _isnum(r["plddt"]):
         with st.spinner("Loading AlphaFold structure…"):
             pdb = fetch_text(af["pdb_url"])
         if pdb:
             st.iframe(structure_html(pdb, pos, str(_val(r["protein_change"], pos)), 430), height=440)
+            m3d = protein.structure_metrics_at(pdb, pos, res.uniprot.get(acc))
+            extra = f" · **3D:** {m3d['structural_3d']}" if m3d.get("structural_3d") else ""
             st.caption(
                 f"AlphaFold model {af.get('entry_id')} (wild type), coloured by confidence: "
-                "🟦 very high · 🩵 confident · 🟨 low · 🟧 very low. Magenta = mutated residue."
+                f"🟦 very high · 🩵 confident · 🟨 low · 🟧 very low. Magenta = mutated residue.{extra}"
             )
     else:
         st.info("No AlphaFold structure mapped to this residue.")
@@ -747,9 +797,25 @@ def _variant(res: PredictionResult, df: pd.DataFrame, idx: int) -> None:
     stt = status_of(r["prediction"])
     title = f"{_val(r['gene'], '')} {_val(r['hgvsp'], '') or ''}"
     st.subheader(f"{title}  ({_val(r['protein_change'], '—')})")
-    st.markdown(
-        f"{STATUS[stt][2]} **{r['prediction']}** · {str(_val(r['consequence'], '')).replace('_', ' ')} · `{r['input']}`"
+    mane_tag = (
+        f"MANE Select ({r['mane_select']})"
+        if _val(r.get("mane_select"))
+        else f"MANE Plus Clinical ({r['mane_plus_clinical']})"
+        if _val(r.get("mane_plus_clinical"))
+        else None
     )
+    meta = " · ".join(
+        x
+        for x in (
+            str(_val(r["consequence"], "")).replace("_", " "),
+            _val(r.get("transcript")),
+            mane_tag,
+            _val(r.get("hgvsc")),
+            f"`{r['input']}`",
+        )
+        if x
+    )
+    st.markdown(f"{STATUS[stt][2]} **{r['prediction']}** · {meta}")
     left, right = st.columns([1.15, 1])
 
     with left:

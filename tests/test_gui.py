@@ -282,6 +282,18 @@ def test_skipped_note_counts_records_that_failed_filter(app, lang):
         "protein change given as p.Gly396Asp (another isoform's numbering); on the reported transcript it is G368D",
         "protein change given as p.Ala175His exists only on another isoform; on the reported transcript this DNA "
         "change is C182S: check the input",
+        "SpliceAI 0.85 (protein-level call: Likely benign)",
+        "open-licence AlphaMissense 0.96",
+        "NMD escape likely (within 50 bp of the last exon-exon junction)",
+        "PVS1 candidate (Very Strong +8 if LoF is an established disease mechanism for BRCA1): NMD expected",
+        "PP3/BP4 computed with REVEL missing (mean-imputed): calibration intervals for moderate/strong bands are wide; "
+        "check single-tool ClinGen thresholds (--acmg-source revel or alphamissense)",
+        "another variant alters this same codon (c.1798G>A): check phasing (an in-cis MNV can change the amino acid "
+        "or rescue a stop/frameshift)",
+        "buried core (22 contacts <= 10 Å); 4.0 Å from Active site: Proton acceptor (120)",
+        "OM1 not used (Zinc finger: C2H2-type (176); hotspot criterion OS3 applies)",
+        "OP4 not applied (gnomAD frequency 2e-05 >= 1e-5); in a recurrent hotspot or CHIP gene, check whether "
+        "low-level gnomAD presence reflects clonal haematopoiesis (CHIP)",
     ],
 )
 def test_new_pipeline_messages_are_translated(text):
@@ -328,3 +340,66 @@ def test_prediction_column_sorts_rows_without_a_score(app):
     keys = [model.data(model.index(i, col), SORT_ROLE) for i in range(2)]
     assert all(k == k for k in keys)  # no NaN: a NaN key makes sorting inconsistent
     assert keys[0] < keys[1]  # the scored variant sorts first within its status
+
+
+def test_v26_options_and_detail_rendering(app):
+    from PySide6.QtWidgets import QLabel
+
+    from missensexplorer import acmg
+    from missensexplorer.gui.widgets import ContributionChart
+    from missensexplorer.gui.window import MainWindow
+
+    i18n.set_language("en")
+    w = MainWindow()
+    w.opt_vcep.setChecked(True)
+    w.opt_open.setChecked(True)
+    w.opt_3d.setChecked(True)
+    w.opt_mane_plus.setChecked(True)
+    assert "VCEP" in w.opt_summary.text()
+    assert "Open" in w.opt_summary.text()
+    assert "3D" in w.opt_summary.text()
+    assert "MANE+" in w.opt_summary.text()
+    assert not w.acmg_src.isEnabled()
+    assert w.acmg_src.currentData() == "alphamissense"
+    opts = w._options()
+    assert opts.apply_vcep
+    assert opts.open_licence
+    assert opts.structure_3d
+    assert opts.mane_plus_clinical
+
+    # Detail rendering: MANE Plus Clinical, open-licence (no ContributionChart), PVS1 note without codes, 3D & MNV note
+    assert acmg.thresholds_used("PP3_Supporting (Familial Hypercholesterolemia VCEP; REVEL 0.810)") == "vcep"
+    row = {
+        "input": "9 21994200 C T",
+        "gene": "CDKN2A",
+        "protein_change": "R42H",
+        "consequence": "missense_variant",
+        "transcript": "ENST00000579755",
+        "mane_plus_clinical": "NM_058195.4",
+        "hgvsc": "c.125G>A",
+        "prediction": "Likely damaging",
+        "effect_score": 0.95,
+        "prediction_basis": "open-licence AlphaMissense 0.95",
+        "alphamissense": 0.95,
+        "acmg_notes": "PVS1 candidate (Very Strong +8 if LoF is a disease mechanism for CDKN2A): NMD expected",
+        "structural_3d": "buried core (20 contacts <= 10 Å); 4.2 Å from Binding site (45)",
+        "clinvar": "",
+        "notes": "another variant alters this same codon (c.124C>T): check phasing",
+    }
+    res = PredictionResult(
+        table=pd.DataFrame([row], columns=COLUMNS),
+        errors=pd.DataFrame(columns=["input", "source", "error"]),
+        assembly="GRCh38",
+        stats={"inputs": 1, "rows": 1, "likely_damaging": 1, "errors": 0, "seconds": 0.1},
+    )
+    w.show_result(res)
+    w.select_index(0)
+    assert w.detail.findChildren(ContributionChart) == []
+    import html
+
+    texts = [html.unescape(lbl.text()) for lbl in w.detail.findChildren(QLabel)]
+    assert any("MANE Plus Clinical (NM_058195.4)" in x for x in texts)
+    assert any("PVS1 candidate" in x for x in texts)
+    assert any("buried core (20 contacts <= 10 Å)" in x for x in texts)
+    assert any("⚠" in x and "same codon" in x for x in texts)
+    w.close()

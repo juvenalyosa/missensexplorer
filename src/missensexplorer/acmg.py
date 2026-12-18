@@ -351,16 +351,24 @@ def thresholds_used(evidence: object) -> str | None:
     """Return which thresholds produced a row's PP3/BP4 evidence, for the note shown under it.
 
     Args:
-        evidence: The row's ``acmg_pp3_bp4``, as written by :func:`computational`.
+        evidence: The row's ``acmg_pp3_bp4``, as written by :func:`computational` or :func:`missensexplorer.vcep.apply`.
 
     Returns:
-        ``"model"`` (the model score with this project's calibration), ``"clingen"`` (REVEL or
-        AlphaMissense at ClinGen's published thresholds), or None when the row has no PP3/BP4, as for
-        variants that are not missense.
+        ``"vcep"`` (applied/capped by a ClinGen expert-panel specification), ``"model"`` (the model score with
+        this project's calibration), ``"clingen"`` (REVEL or AlphaMissense at ClinGen's published thresholds),
+        or None when the row has no PP3/BP4, as for variants that are not missense.
     """
     text = evidence if isinstance(evidence, str) else ""
     if not text:
         return None
+    if (
+        " VCEP" in text
+        or "capped by " in text
+        or "withheld by " in text
+        or "does not use PP3" in text
+        or "does not use BP4" in text
+    ):
+        return "vcep"
     return "model" if "(model " in text else "clingen"
 
 

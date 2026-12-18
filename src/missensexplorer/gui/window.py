@@ -73,7 +73,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, acmg, model, vcep
+from .. import __version__, acmg, model, protein, vcep
 from .._types import Row
 from ..cache import Cache, default_cache_dir
 from ..inputs import vcf_samples
@@ -335,7 +335,12 @@ def _code_points(text: object) -> int | None:
 
 
 # UI string of the note under the ACMG evidence, by the thresholds behind PP3/BP4 (acmg.thresholds_used).
-ACMG_NOTE_KEY = {"model": "acmg_note_model", "clingen": "acmg_note", None: "acmg_note_general"}
+ACMG_NOTE_KEY = {
+    "vcep": "acmg_note_vcep",
+    "model": "acmg_note_model",
+    "clingen": "acmg_note",
+    None: "acmg_note_general",
+}
 
 
 def _fact_box(value: str, caption: str) -> QFrame:
@@ -389,7 +394,7 @@ class MainWindow(QMainWindow):
         self.worker: PredictWorker | None = None
         self.current_idx: int | None = None
         self.pdb_cache: dict[str, str | None] = {}
-        self.pending_structure: tuple[str, int, str] | None = None
+        self.pending_structure: tuple[str, int, str, str] | None = None
         self.pdb_signals = _PdbSignals()
         self.pdb_signals.done.connect(self._pdb_ready)
         self.tmp_dir = default_cache_dir() / "gui"
@@ -601,6 +606,7 @@ class MainWindow(QMainWindow):
         ):
             op.addWidget(tg)
             tg.toggled.connect(self._options_summary)
+        self.opt_open.toggled.connect(self._open_licence_changed)
         self.build.currentIndexChanged.connect(self._options_summary)
         frow = QHBoxLayout()
         frow.addWidget(label(t("freq_rule")))
@@ -669,12 +675,33 @@ class MainWindow(QMainWindow):
         self._options_summary()
 
     def _options_summary(self, *_: object) -> None:
-        """Update the one-line options summary (genome build, number of data sources, local VEP)."""
+        """Update the one-line options summary (genome build, number of data sources, active modes)."""
         n = sum(w.isChecked() for w in (self.opt_pred, self.opt_ctx, self.opt_cv, self.opt_nc, self.opt_onc))
         txt = t("options_summary", build=self.build.currentText().split(" /")[0], n=n)
+        modes = [
+            lbl
+            for w, lbl in (
+                (self.opt_vcep, "VCEP"),
+                (self.opt_open, "Open"),
+                (self.opt_3d, "3D"),
+                (self.opt_mane_plus, "MANE+"),
+            )
+            if w.isChecked()
+        ]
+        if modes:
+            txt += " · " + ", ".join(modes)
         if self.engine.currentData() == "local":
             txt += f" · {t('engine_local')}"
         self.opt_summary.setText(txt)
+
+    def _open_licence_changed(self, *_: object) -> None:
+        """Disable PP3/BP4 source selector when open-licence mode enforces ClinGen AlphaMissense thresholds."""
+        ol = self.opt_open.isChecked()
+        self.acmg_src.setEnabled(not ol)
+        if ol:
+            idx = self.acmg_src.findData("alphamissense")
+            if idx >= 0:
+                self.acmg_src.setCurrentIndex(idx)
 
     def _engine_changed(self, *_: object) -> None:
         """Show the local-VEP fields only for the local engine (offline mode needs it)."""
@@ -1054,6 +1081,7 @@ class MainWindow(QMainWindow):
         self.vep_args.setText(value("vep_args", "") or "")
         self.offline.setChecked(str(value("offline", False)).lower() == "true")
         self._engine_changed()
+        self._open_licence_changed()
         self.drop.start_dir = value("last_dir", str(Path.home()))
 
     def _save_settings(self) -> None:
@@ -1487,11 +1515,19 @@ class MainWindow(QMainWindow):
             srow.addWidget(fw)
         srow.addStretch(1)
         self.dl.addLayout(srow)
+        mane_tag = (
+            f"MANE Select ({g('mane_select')})"
+            if g("mane_select")
+            else f"MANE Plus Clinical ({g('mane_plus_clinical')})"
+            if g("mane_plus_clinical")
+            else None
+        )
         meta = [
             x
             for x in (
                 str(g("consequence", "")).replace("_variant", "").replace("_", " ").replace(",", ", "),
                 g("transcript"),
+                mane_tag,
                 g("hgvsc"),
             )
             if x
@@ -1508,7 +1544,8 @@ class MainWindow(QMainWindow):
             summary = basis.split(" | ")[0]
             self.dl.addWidget(section(t("why")))
             self.dl.addWidget(label(tr_text(summary), "Body", wrap=True, selectable=True))
-        ms = model.score(r) if "missense" in str(g("consequence", "")) else None
+        is_open = "open-licence" in str(basis or "")
+        ms = model.score(r) if ("missense" in str(g("consequence", "")) and not is_open) else None
         if ms is not None and ms.contributions:
             self.dl.addWidget(ContributionChart(ms.contributions, t("contrib_damaging"), t("contrib_benign")))
             self.dl.addWidget(label(t("model_note"), "Muted", wrap=True))
@@ -1525,7 +1562,7 @@ class MainWindow(QMainWindow):
             (t("acmg_vcep"), g("vcep_specification"), None),
         ]
         ev = [(k, v, pts) for k, v, pts in ev if v]
-        if ev:
+        if ev or g("acmg_notes"):
             self.dl.addWidget(section(t("acmg")))
             for k, v, pts in ev:
                 extra = f" · {t('points', n=f'{int(pts):+d}')}" if isnum(pts) and pts else ""
@@ -1659,7 +1696,7 @@ class MainWindow(QMainWindow):
         if g("protein_features"):
             facts.append(f"<b>{t('region')}:</b> {html.escape(g('protein_features'))}")
         if g("structural_3d"):
-            facts.append(f"<b>{t('structural_3d')}:</b> {html.escape(g('structural_3d'))}")
+            facts.append(f"<b>{t('structural_3d')}:</b> {html.escape(tr_text(g('structural_3d')))}")
         if isnum(r.get("plddt")):
             pc = next(c for lim, c, _ in th.PLDDT_COLORS if r["plddt"] >= lim)
             facts.append(
@@ -1672,7 +1709,11 @@ class MainWindow(QMainWindow):
         else:
             self.dl.addWidget(label(t("no_context"), "Muted"))
         if g("notes"):
-            self.dl.addWidget(label(tr_text(g("notes")), "Muted", wrap=True))
+            raw_notes = str(g("notes"))
+            if "same codon" in raw_notes or "does not match" in raw_notes:
+                self.dl.addWidget(_rich("⚠ " + html.escape(tr_text(raw_notes))))
+            else:
+                self.dl.addWidget(label(tr_text(raw_notes), "Muted", wrap=True))
         for key, tk in (("uniprot_variants_here", "uniprot_variants"), ("uniprot_mutagenesis_here", "mutagenesis")):
             if g(key):
                 items = "<br>".join("• " + html.escape(x) for x in str(g(key)).split(" | "))
@@ -1794,7 +1835,7 @@ class MainWindow(QMainWindow):
             self.struct_stack.setCurrentIndex(0)
             return
         url = af["pdb_url"]
-        self.pending_structure = (url, pos, lbl)
+        self.pending_structure = (url, pos, lbl, str(acc or ""))
         if url in self.pdb_cache:
             self._render_structure()
         else:
@@ -1812,12 +1853,17 @@ class MainWindow(QMainWindow):
         """Show the pending structure in the 3D viewer, or a message if its PDB file could not be loaded."""
         assert self.pending_structure is not None  # only set when there is a web view (see _show_structure)
         assert self.web is not None
-        url, pos, lbl = self.pending_structure
+        url, pos, lbl, acc = self.pending_structure
         pdb = self.pdb_cache.get(url)
         if not pdb:
             self.struct_msg.setText(t("no_structure"))
             self.struct_stack.setCurrentIndex(0)
             return
+        entry = self.res.uniprot.get(acc) if (self.res and acc) else None
+        m3d = protein.structure_metrics_at(pdb, pos, entry)
+        if m3d.get("structural_3d"):
+            base_cap = self.struct_caption.text().split(" · ")[0]
+            self.struct_caption.setText(f"{base_cap} · {tr_text(m3d['structural_3d'])}")
         load_page(self.web, structure_page(pdb, pos, lbl), self.tmp_dir)
         self.struct_stack.setCurrentIndex(1)
 

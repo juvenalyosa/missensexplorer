@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Commercial-safe open-licence mode (`--open-licence`, `PredictOptions.open_licence`, plus `--acmg-source alphamissense`): omits non-commercial predictors (REVEL, CADD, SpliceAI) and uses AlphaMissense (CC BY 4.0) and EVE/popEVE only (held-out ClinVar AUC 0.964; ProteinGym Spearman 0.453, ahead of REVEL 0.419 and MetaRNN 0.431).
 - Local 3D structural metrics from AlphaFold PDBs (`--structure-3d`, `PredictOptions.structure_3d`, column `structural_3d`): computes 3D Cβ/Cα burial density (≤ 10 Å) and 3D spatial distance (≤ 8 Å) to UniProt functional sites.
 - MANE Plus Clinical transcript support (`--mane-plus-clinical`, `PredictOptions.mane_plus_clinical`, column `mane_plus_clinical`): retains clinically distinct secondary isoforms alongside MANE Select (e.g. *CDKN2A* p14ARF vs. p16INK4a), including ClinVar PS1/PM5 and somatic OS1/OM4 matching.
+- Desktop (Qt) and web (Streamlit) UI parity for all new modes and evidence fields: web sidebar controls for frequency rule (`BA1`/`BS1`/`Off`) and ACMG PP3/BP4 source (auto-locked to AlphaMissense in open-licence mode), `Transcript` / `Oncogenicity` / `3D structure` web table columns, MANE Select / MANE Plus Clinical transcript badges, live AlphaFold 3D burial & functional-site proximity captions in the 3D viewer, VCEP threshold notes, PVS1/same-codon alert rendering, and full Spanish translations for all new pipeline messages.
 
 ## [2.5.0] — 2026-11-27
 

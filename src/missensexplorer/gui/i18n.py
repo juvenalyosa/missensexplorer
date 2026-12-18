@@ -279,6 +279,12 @@ S: dict[str, tuple[str, str]] = {
         "data as REVEL's; this project's calibration, not one published by ClinGen. This is only part "
         "of an ACMG classification: it does not replace review by a specialist.",
     ),
+    "acmg_note_vcep": (
+        "Reglas o topes de fuerza aplicados según la especificación del panel experto de ClinGen (VCEP). "
+        "Es solo una parte de la clasificación ACMG: no reemplaza la revisión de un especialista.",
+        "ClinGen expert-panel (VCEP) specification rules or strength caps applied. This is only part of "
+        "an ACMG classification: it does not replace review by a specialist.",
+    ),
     # Rows without PP3/BP4 (it applies to missense variants only), so no note on its thresholds.
     "acmg_note_general": (
         "Es solo una parte de la clasificación ACMG: no reemplaza la revisión de un especialista.",
@@ -433,6 +439,7 @@ PREDICTION_ES: dict[str, str] = {
     "Likely benign (single predictor)": "Probablemente benigna (un solo predictor)",
     "Uncertain (conflicting predictors)": "Incierta (predictores en conflicto)",
     "Uncertain (intermediate scores)": "Incierta (puntuaciones intermedias)",
+    "Uncertain (possible splice effect)": "Incierta (posible efecto en el splicing)",
     "Likely benign (common in population)": "Probablemente benigna (frecuente en la población)",
     "Likely damaging (limited evidence: SIFT/PolyPhen only)": (
         "Probablemente dañina (evidencia limitada: solo SIFT/PolyPhen)"
@@ -1045,6 +1052,101 @@ PHRASES_ES: list[tuple[str, _Replacement]] = [
         r"not assessed \(cancerhotspots\.org or IntOGen unavailable\)",
         "no evaluada (cancerhotspots.org o IntOGen no disponibles)",
     ),
+    # v2.6 robustness, VCEP, open-licence, 3D and somatic additions
+    (
+        r"SpliceAI (\S+) \(protein-level call: (.+?)\)",
+        lambda m: f"SpliceAI {m.group(1)} (predicción proteica: {PREDICTION_ES.get(m.group(2), m.group(2))})",
+    ),
+    (r"\bopen-licence AlphaMissense (\S+)", r"AlphaMissense de licencia abierta \1"),
+    (
+        r"; single predictor only \(low specificity without AlphaMissense/REVEL\)",
+        "; un solo predictor (baja especificidad sin AlphaMissense/REVEL)",
+    ),
+    (
+        r"removes <= 10% of the protein \(check C-terminal function before assuming LoF\)",
+        "elimina ≤ 10 % de la proteína (revise la función C-terminal antes de asumir pérdida de función)",
+    ),
+    (
+        r"NMD escape likely \(within 50 bp of the last exon-exon junction\)",
+        "escape a NMD probable (a ≤ 50 pb de la última unión exón-exón)",
+    ),
+    (r"skipping exon (\d+) shifts the reading frame", r"omitir el exón \1 desplaza el marco de lectura"),
+    (
+        r"skipping exon (\d+) removes (\d+%) of CDS in frame "
+        r"\(<= 10%: check cryptic splice sites and critical domains\)",
+        r"omitir el exón \1 elimina el \2 de la CDS en marco (≤ 10 %: revise sitios crípticos y dominios críticos)",
+    ),
+    (r"skipping exon (\d+) removes (\d+%) of CDS in frame", r"omitir el exón \1 elimina el \2 de la CDS en marco"),
+    (
+        r"(PVS1\S*) candidate \(Very Strong \+8 if LoF is (?:an established )?a? ?disease mechanism for (\S+)\): "
+        r"NMD expected",
+        r"candidato a \1 (Muy Fuerte +8 si LoF es mecanismo de enfermedad en \2): NMD esperado",
+    ),
+    (
+        r"(PVS1\S*) candidate \(Very Strong \+8 if LoF is a disease mechanism for (\S+)\): ",
+        r"candidato a \1 (Muy Fuerte +8 si LoF es mecanismo de enfermedad en \2): ",
+    ),
+    (
+        r"(PVS1\S*) \((\+\d+) candidate if LoF is a disease mechanism for (\S+)\): ",
+        r"candidato a \1 (\2 si LoF es mecanismo de enfermedad en \3): ",
+    ),
+    (
+        r"(PVS1\S*) candidate \((\+\d+) if LoF is a disease mechanism for (\S+)\): ",
+        r"candidato a \1 (\2 si LoF es mecanismo de enfermedad en \3): ",
+    ),
+    (
+        r"(PVS1\S*) candidate \(if LoF is a disease mechanism for (\S+)\): ",
+        r"candidato a \1 (si LoF es mecanismo de enfermedad en \2): ",
+    ),
+    (
+        r"PP3/BP4 computed with (.+?) missing \(mean-imputed\): calibration intervals for moderate/strong bands "
+        r"are wide; check single-tool ClinGen thresholds \(--acmg-source revel or alphamissense\)",
+        r"PP3/BP4 calculado con \1 ausente (imputado con la media): los intervalos de calibración para bandas "
+        r"moderadas/fuertes son amplios; verifique con los umbrales de ClinGen (--acmg-source revel o alphamissense)",
+    ),
+    (
+        r"SpliceAI omitted in open-licence mode; check splicing separately before applying BP4",
+        "SpliceAI omitido en modo licencia abierta; revise el splicing por separado antes de aplicar BP4",
+    ),
+    (
+        r"another variant alters this same codon \(([^)]+)\): check phasing \(an in-cis MNV can change the amino acid "
+        r"or rescue a stop/frameshift\)",
+        r"otra variante altera este mismo codón (\1): revise el faseo (un MNV en cis puede cambiar el aminoácido "
+        r"o rescatar un stop/frameshift)",
+    ),
+    (
+        r"; codon near exon boundary: split-codon references in the adjacent exon are not searched",
+        "; codón cerca del borde exónico: no se buscan referencias de codones partidos en el exón adyacente",
+    ),
+    (
+        r"frequent, but on an expert panel's BA1 exclusion list \(grpmax (\S+)\)",
+        r"frecuente, pero en la lista de exclusión de BA1 de un panel experto (grpmax \1)",
+    ),
+    (r"; capped by ([^)]+)\)", r"; limitado por \1)"),
+    (
+        r"withheld: ([^;)]+) does not use (PP3/BP4|PP3|BP4) for missense variants",
+        r"retenido: \1 no usa \2 en variantes missense",
+    ),
+    (r"\bburied core \((\d+) contacts <= (\S+) Å\)", r"núcleo enterrado (\1 contactos ≤ \2 Å)"),
+    (r"\bpartially buried \((\d+) contacts <= (\S+) Å\)", r"parcialmente enterrado (\1 contactos ≤ \2 Å)"),
+    (r"\bsurface \((\d+) contacts <= (\S+) Å\)", r"superficie (\1 contactos ≤ \2 Å)"),
+    (r"(\d+\.\d+) Å from ", r"a \1 Å de "),
+    (r"critical functional site \(([^;]+); UniProt\)", r"sitio funcional crítico (\1; UniProt)"),
+    (
+        r"OM1 not used \(([^;]+); hotspot criterion (\S+) applies\)",
+        r"OM1 no usado (\1; aplica el criterio de hotspot \2)",
+    ),
+    (r"\(curated tumour suppressor fallback\)", "(supresor tumoral curado de respaldo)"),
+    (
+        r"OP4 not applied \(gnomAD frequency (\S+) >= 1e-5\); in a recurrent hotspot or CHIP gene, check whether "
+        r"low-level gnomAD presence reflects clonal haematopoiesis \(CHIP\)",
+        r"OP4 no aplicado (frecuencia en gnomAD \1 ≥ 1e-5); en un hotspot recurrente o gen CHIP, verifique si "
+        r"la presencia baja en gnomAD refleja hematopoyesis clonal (CHIP)",
+    ),
+    (
+        r"SBVS1/SBS1 not applied \(variant is on a ClinGen BA1 exception/exclusion list\)",
+        "SBVS1/SBS1 no aplicados (la variante está en una lista de excepción/exclusión de BA1 de ClinGen)",
+    ),
 ]
 
 AA_CLASS_ES: dict[str, str] = {
@@ -1095,6 +1197,7 @@ STAGES_ES: dict[str, str] = {
     "ClinVar classification": "Clasificación ClinVar",
     "Oncogenicity (hotspots, IntOGen, CIViC)": "Oncogenicidad (hotspots, IntOGen, CIViC)",
     "Protein context (UniProt, AlphaFold)": "Contexto proteico (UniProt, AlphaFold)",
+    "3D structure (AlphaFold PDB)": "Estructura 3D (AlphaFold PDB)",
     "Done": "Listo",
 }
 
