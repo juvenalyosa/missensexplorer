@@ -110,12 +110,18 @@ def _compact_uniprot(entry: JSON) -> dict[str, Any]:
         if s is None or e is None:
             continue
         alt = f.get("alternativeSequence") or {}
+        desc_txt = f.get("description") or ""
+        if not desc_txt and f.get("ligand"):
+            lig = f["ligand"]
+            lig_name = lig.get("name") or ""
+            part_name = (f.get("ligandPart") or {}).get("name") or ""
+            desc_txt = f"{lig_name} ({part_name})" if (lig_name and part_name) else lig_name
         feats.append(
             {
                 "type": f.get("type"),
                 "start": s,
                 "end": e,
-                "description": f.get("description") or "",
+                "description": desc_txt,
                 "original": alt.get("originalSequence"),
                 "alternatives": alt.get("alternativeSequences"),
             }

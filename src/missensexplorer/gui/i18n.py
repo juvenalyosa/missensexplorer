@@ -351,9 +351,16 @@ S: dict[str, tuple[str, str]] = {
     ),
     "loading_structure": ("Cargando estructura de AlphaFold…", "Loading AlphaFold structure…"),
     "structure_caption": (
-        "Modelo AlphaFold {id} (tipo silvestre), coloreado por confianza. Magenta: residuo mutado.",
-        "AlphaFold model {id} (wild type), coloured by confidence. Magenta: mutated residue.",
+        "AlphaFold {id} · por defecto pLDDT > 65 y motivos estructurales de UniProt. Magenta: mutación.",
+        "AlphaFold {id} · default pLDDT > 65 and UniProt structural motifs. Magenta: mutation.",
     ),
+    "open_3d_window": ("Abrir estructura 3D", "Open 3D structure"),
+    "open_3d_window_tip": (
+        "Abre la estructura en una ventana 3D independiente con motivos estructurales por color y popups de función",
+        "Open the structure in a dedicated 3D window with colour-coded structural motifs and function popups",
+    ),
+    "structure_window_title": ("Visor 3D — {title}", "3D Viewer — {title}"),
+    "save_png": ("Guardar imagen 3D", "Save 3D image"),
     "no_webengine": (
         "El visor 3D necesita QtWebEngine. Abre el modelo en el navegador:",
         "The 3D viewer needs QtWebEngine. Open the model in your browser:",

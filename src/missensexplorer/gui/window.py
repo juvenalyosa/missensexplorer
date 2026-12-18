@@ -86,6 +86,7 @@ from .models import COLUMNS, BarDelegate, FilterProxy, ResultsModel, StatusDeleg
 from .settings import app_settings
 from .widgets import (
     PREDICTORS,
+    THREEDMOL_URL,
     Card,
     ContributionChart,
     Domain,
@@ -362,6 +363,66 @@ def _fact_box(value: str, caption: str) -> QFrame:
 # --------------------------------------------------------------------------- main window
 
 
+class StructureWindow(QMainWindow):
+    """Detached cinematic 3D studio window showing UniProt structural motifs and pLDDT > 80 filtering."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(t("tab_structure"))
+        self.setWindowIcon(th.app_icon())
+        self.resize(1340, 840)
+        self.setMinimumSize(900, 600)
+        self.setStyleSheet("QMainWindow { background: #090E1A; }")
+
+        self.web = make_web_view(dark=True)
+        self.msg = label(t("loading_structure"), "Muted", wrap=True)
+        self.msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.msg.setStyleSheet("color: #CBD5E1; background: #090E1A; font-size: 14px;")
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.msg)
+        if self.web is not None:
+            self.web.page().profile().downloadRequested.connect(self._on_download)
+            self.stack.addWidget(self.web)
+        self.setCentralWidget(self.stack)
+
+    def _on_download(self, download: Any) -> None:
+        """Handle 'Save PNG' clicks from the 3D studio HUD via a native file dialog."""
+        suggested = download.downloadFileName() or "structure_3d.png"
+        path, _ = QFileDialog.getSaveFileName(self, t("save_png"), suggested, "PNG (*.png)")
+        if not path:
+            download.cancel()
+            return
+        p = Path(path)
+        if p.suffix.lower() != ".png":
+            p = p.with_suffix(".png")
+        download.setDownloadDirectory(str(p.parent))
+        download.setDownloadFileName(p.name)
+        download.accept()
+
+    def show_loading(self, title: str) -> None:
+        """Show the detached window in a loading state while the AlphaFold PDB downloads."""
+        self.setWindowTitle(t("structure_window_title", title=title))
+        self.msg.setText(t("loading_structure"))
+        self.stack.setCurrentIndex(0)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def show_page(self, title: str, page: str, tmp_dir: Path, *, activate: bool = True) -> None:
+        """Load the cinematic 3D HTML page into the detached window and display it."""
+        self.setWindowTitle(t("structure_window_title", title=title))
+        if self.web is None:
+            self.msg.setText(t("no_webengine"))
+            self.stack.setCurrentIndex(0)
+            return
+        load_page(self.web, page, tmp_dir, filename="structure_window.html")
+        self.stack.setCurrentIndex(1)
+        if activate:
+            self.show()
+            self.raise_()
+            self.activateWindow()
+
+
 class MainWindow(QMainWindow):
     """The app window: inputs in the sidebar, results table, detail pane and structure / lollipop / sequence tabs.
 
@@ -395,6 +456,8 @@ class MainWindow(QMainWindow):
         self.current_idx: int | None = None
         self.pdb_cache: dict[str, str | None] = {}
         self.pending_structure: tuple[str, int, str, str] | None = None
+        self._struct_meta: dict[str, str] = {}
+        self.structure_win: StructureWindow | None = None
         self.pdb_signals = _PdbSignals()
         self.pdb_signals.done.connect(self._pdb_ready)
         self.tmp_dir = default_cache_dir() / "gui"
@@ -853,10 +916,10 @@ class MainWindow(QMainWindow):
         self.hsplit.setChildrenCollapsible(False)
         self.hsplit.addWidget(self._build_detail_card())
         self.hsplit.addWidget(self._build_tabs_card())
-        self.hsplit.setStretchFactor(0, 11)
-        self.hsplit.setStretchFactor(1, 10)
+        self.hsplit.setStretchFactor(0, 12)
+        self.hsplit.setStretchFactor(1, 9)
         self.vsplit.addWidget(self.hsplit)
-        self.vsplit.setStretchFactor(0, 4)
+        self.vsplit.setStretchFactor(0, 5)
         self.vsplit.setStretchFactor(1, 6)
         v.addWidget(self.vsplit, 1)
         return page
@@ -938,42 +1001,28 @@ class MainWindow(QMainWindow):
         return dcard
 
     def _build_tabs_card(self) -> Card:
-        """Build the right-hand tabs: 3D structure, variants along the protein, mutant protein sequence."""
+        """Build the right-hand result tabs (protein lollipop and mutant sequence) plus the 3D window button."""
         rcard = Card(margins=(0, 4, 0, 0), spacing=0)
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_structure_tab(), t("tab_structure"))
         self.tabs.addTab(self._build_lollipop_tab(), t("tab_lollipop"))
         self.tabs.addTab(self._build_sequence_tab(), t("tab_sequence"))
+
+        corner = QWidget()
+        cl = QHBoxLayout(corner)
+        cl.setContentsMargins(0, 4, 10, 4)
+        cl.setSpacing(6)
+        self.open_3d_btn = QPushButton(t("open_3d_window"))
+        self.open_3d_btn.setObjectName("Primary")
+        self.open_3d_btn.setToolTip(t("open_3d_window_tip"))
+        self.open_3d_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_3d_btn.clicked.connect(self._open_3d_window)
+        self.open_3d_btn.setVisible(False)
+        cl.addWidget(self.open_3d_btn)
+        self.tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
+
         rcard.lay.addWidget(self.tabs)
         return rcard
-
-    def _build_structure_tab(self) -> QWidget:
-        """Build the 3D viewer (or a message when QtWebEngine is unavailable) with its caption and AlphaFold link."""
-        sw = QWidget()
-        sl = QVBoxLayout(sw)
-        sl.setContentsMargins(0, 0, 0, 0)
-        sl.setSpacing(0)
-        self.web = make_web_view()
-        self.struct_msg = label("", "Muted", wrap=True)
-        self.struct_msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.struct_stack = QStackedWidget()
-        self.struct_stack.addWidget(self.struct_msg)
-        if self.web is not None:
-            self.struct_stack.addWidget(self.web)
-        sl.addWidget(self.struct_stack, 1)
-        cap = QHBoxLayout()
-        cap.setContentsMargins(14, 6, 10, 8)
-        self.struct_caption = label("", "Muted", wrap=True)
-        cap.addWidget(self.struct_caption, 1)
-        self.af_btn = QPushButton(t("open_alphafold"))
-        self.af_btn.setObjectName("LinkButton")
-        self.af_btn.setIcon(th.icon("external", th.PETROL_700, 14))
-        self.af_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.af_btn.clicked.connect(self._open_alphafold)
-        cap.addWidget(self.af_btn)
-        sl.addLayout(cap)
-        return sw
 
     def _build_lollipop_tab(self) -> QWidget:
         """Build the lollipop chart; clicking a variant selects its row."""
@@ -1111,6 +1160,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e: QCloseEvent) -> None:
         """Save the preferences and stop a running prediction (waiting up to 3 s) before closing."""
         self._save_settings()
+        if self.structure_win is not None:
+            self.structure_win.close()
         if self.worker:
             self.worker.stop = True
         if self.thread and self.thread.isRunning():
@@ -1499,6 +1550,15 @@ class MainWindow(QMainWindow):
         if g("protein_change"):
             head.addWidget(label(g("protein_change"), "Chip"))
         head.addStretch(1)
+        acc = val(r.get("uniprot"))
+        af = self.res.alphafold.get(acc) if (self.res and acc) else None
+        if af and af.get("available") and isnum(r.get("protein_position")) and isnum(r.get("plddt")):
+            b3d = QPushButton(t("open_3d_window"))
+            b3d.setObjectName("Primary")
+            b3d.setToolTip(t("open_3d_window_tip"))
+            b3d.setCursor(Qt.CursorShape.PointingHandCursor)
+            b3d.clicked.connect(self._open_3d_window)
+            head.addWidget(b3d)
         self.dl.addLayout(head)
 
         srow = QHBoxLayout()
@@ -1814,58 +1874,121 @@ class MainWindow(QMainWindow):
             out.append((f"PubMed ({n})", "https://pubmed.ncbi.nlm.nih.gov/?term=" + quote(" OR ".join(ids[:25]))))
         return out
 
-    # ------------------------------------------------------------------ right-hand tabs
+    # ------------------------------------------------------------------ detached 3D structure & right-hand tabs
     def _show_structure(self, r: Row) -> None:
-        """Show the AlphaFold model with the residue marked (loading it in the background), or why it cannot."""
+        """Record the selected variant's AlphaFold model and sync the detached 3D window if it is open."""
         acc = val(r.get("uniprot"))
         af = self.res.alphafold.get(acc) if (self.res and acc) else None
         pos = int(r["protein_position"]) if isnum(r.get("protein_position")) else None
-        self.af_btn.setVisible(bool(acc))
         self._af_acc = acc
         if not (af and af.get("available") and pos and isnum(r.get("plddt"))):
-            self.struct_msg.setText(t("no_structure"))
-            self.struct_stack.setCurrentIndex(0)
-            self.struct_caption.setText("")
+            self.open_3d_btn.setVisible(False)
             self.pending_structure = None
+            self._struct_meta = {}
             return
         lbl = str(val(r.get("protein_change"), pos))
-        self.struct_caption.setText(t("structure_caption", id=af.get("entry_id")))
-        if self.web is None:
-            self.struct_msg.setText(t("no_webengine"))
-            self.struct_stack.setCurrentIndex(0)
-            return
+        gene = str(val(r.get("gene"), "") or "")
+        entry_id = str(af.get("entry_id") or "")
+        self._struct_meta = {"gene": gene, "entry_id": entry_id, "structural_3d": ""}
         url = af["pdb_url"]
         self.pending_structure = (url, pos, lbl, str(acc or ""))
-        if url in self.pdb_cache:
-            self._render_structure()
-        else:
-            self.struct_msg.setText(t("loading_structure"))
-            self.struct_stack.setCurrentIndex(0)
-            QThreadPool.globalInstance().start(PdbLoader(url, self.pdb_signals, self.tmp_dir))
+        self.open_3d_btn.setVisible(True)
+        # Keep the detached 3D window in sync automatically when it is already open.
+        if self.structure_win is not None and self.structure_win.isVisible():
+            if url in self.pdb_cache:
+                self._render_structure(activate=False)
+            else:
+                title = f"{gene} {lbl}".strip() or lbl
+                self.structure_win.show_loading(title)
+                QThreadPool.globalInstance().start(PdbLoader(url, self.pdb_signals, self.tmp_dir))
 
     def _pdb_ready(self, url: str, txt: str | None) -> None:
-        """Store a downloaded PDB file (None: failed) and show it if it is still the one wanted."""
+        """Store a downloaded PDB file (None: failed) and show it in the detached 3D window if waiting."""
         self.pdb_cache[url] = txt
-        if self.pending_structure and self.pending_structure[0] == url:
-            self._render_structure()
+        if (
+            self.pending_structure
+            and self.pending_structure[0] == url
+            and self.structure_win is not None
+            and self.structure_win.isVisible()
+        ):
+            self._render_structure(activate=False)
 
-    def _render_structure(self) -> None:
-        """Show the pending structure in the 3D viewer, or a message if its PDB file could not be loaded."""
-        assert self.pending_structure is not None  # only set when there is a web view (see _show_structure)
-        assert self.web is not None
+    def _build_structure_html(self, *, standalone: bool = True) -> tuple[str, str] | None:
+        """Build ``(window_title, html_page)`` for the pending structure, or None when PDB is unavailable."""
+        if self.pending_structure is None:
+            return None
         url, pos, lbl, acc = self.pending_structure
         pdb = self.pdb_cache.get(url)
         if not pdb:
-            self.struct_msg.setText(t("no_structure"))
-            self.struct_stack.setCurrentIndex(0)
-            return
+            return None
         entry = self.res.uniprot.get(acc) if (self.res and acc) else None
         m3d = protein.structure_metrics_at(pdb, pos, entry)
-        if m3d.get("structural_3d"):
-            base_cap = self.struct_caption.text().split(" · ")[0]
-            self.struct_caption.setText(f"{base_cap} · {tr_text(m3d['structural_3d'])}")
-        load_page(self.web, structure_page(pdb, pos, lbl), self.tmp_dir)
-        self.struct_stack.setCurrentIndex(1)
+        note_3d = tr_text(m3d["structural_3d"]) if m3d.get("structural_3d") else ""
+        self._struct_meta["structural_3d"] = note_3d
+        gene = self._struct_meta.get("gene", "")
+        entry_id = self._struct_meta.get("entry_id", "")
+        title = f"{gene} {lbl}".strip() or lbl
+        page = structure_page(
+            pdb,
+            pos,
+            lbl,
+            uniprot_entry=entry,
+            gene=gene,
+            af_entry_id=entry_id,
+            structural_3d_note=note_3d,
+            standalone=standalone,
+        )
+        return title, page
+
+    def _render_structure(self, *, activate: bool = True) -> None:
+        """Load the pending structure into the detached 3D window."""
+        if self.structure_win is None or self.pending_structure is None:
+            return
+        built = self._build_structure_html(standalone=True)
+        if built is None:
+            self.structure_win.msg.setText(t("no_structure"))
+            self.structure_win.stack.setCurrentIndex(0)
+            return
+        self.structure_win.show_page(built[0], built[1], self.tmp_dir, activate=activate)
+
+    def _open_3d_window(self) -> None:
+        """Open the cinematic 3D motif viewer in a separate resizable window (or system browser fallback)."""
+        if self.pending_structure is None:
+            return
+        url, pos, lbl, acc = self.pending_structure
+        gene = self._struct_meta.get("gene", "")
+        title = f"{gene} {lbl}".strip() or lbl
+        if self.structure_win is None:
+            self.structure_win = StructureWindow()
+        if self.structure_win.web is None:
+            # Headless / no QtWebEngine fallback: save a CDN-backed HTML page and open it in the browser.
+            pdb = self.pdb_cache.get(url)
+            if pdb:
+                from .. import structure3d
+
+                entry = self.res.uniprot.get(acc) if (self.res and acc) else None
+                page = structure3d.render_structure_html(
+                    pdb,
+                    pos,
+                    lbl,
+                    script_src=THREEDMOL_URL,
+                    uniprot_entry=entry,
+                    gene=gene,
+                    af_entry_id=self._struct_meta.get("entry_id", ""),
+                    structural_3d_note=self._struct_meta.get("structural_3d", ""),
+                    lang=i18n.LANG,
+                    standalone=True,
+                )
+                self.tmp_dir.mkdir(parents=True, exist_ok=True)
+                out = self.tmp_dir / "structure_browser.html"
+                out.write_text(page, encoding="utf-8")
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(out)))
+            return
+        if url not in self.pdb_cache:
+            self.structure_win.show_loading(title)
+            QThreadPool.globalInstance().start(PdbLoader(url, self.pdb_signals, self.tmp_dir))
+            return
+        self._render_structure(activate=True)
 
     def _open_alphafold(self) -> None:
         """Open the AlphaFold DB entry of the current protein in the browser."""

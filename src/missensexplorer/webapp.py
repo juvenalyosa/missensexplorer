@@ -6,7 +6,6 @@ Run with:  missensexplorer web     (or)     streamlit run streamlit_app.py
 from __future__ import annotations
 
 import html
-import json
 import numbers
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote
@@ -270,35 +269,44 @@ def fetch_text(url: str) -> str | None:
         return None
 
 
-def _js(value: Any) -> str:
-    """JSON for inline <script>: '</' must not appear, or the text could close the script tag."""
-    return json.dumps(value).replace("</", "<\\/")
-
-
-def structure_html(pdb: str, pos: int, label: str, height: int) -> str:
-    """Return the HTML of a 3Dmol.js viewer of the structure, coloured by pLDDT, with residue ``pos`` highlighted.
+def structure_html(
+    pdb: str,
+    pos: int,
+    label: str,
+    height: int = 600,
+    *,
+    uniprot_entry: dict[str, Any] | None = None,
+    gene: str = "",
+    af_entry_id: str = "",
+    structural_3d_note: str = "",
+) -> str:
+    """Return the cinematic 3Dmol.js HTML viewer coloured by UniProt motifs with pLDDT > 80 default filter.
 
     Args:
         pdb: Structure in PDB format.
         pos: Residue number to highlight.
         label: Text shown at the residue.
-        height: Viewer height in pixels.
+        height: Viewer height in pixels (kept for compatibility; the HTML page fills its iframe).
+        uniprot_entry: Compact UniProt entry with structural/functional features, or None.
+        gene: Gene symbol shown in the studio header.
+        af_entry_id: AlphaFold DB model identifier.
+        structural_3d_note: Burial/proximity summary text.
     """
-    return f"""
-<div id="mol" style="width:100%;height:{height}px;position:relative;border-radius:8px;overflow:hidden"></div>
-<script src="https://cdn.jsdelivr.net/npm/3dmol@2.4.2/build/3Dmol-min.js"></script>
-<script>
-  const v = $3Dmol.createViewer(document.getElementById("mol"), {{backgroundColor: "white", backgroundAlpha: 0}});
-  v.addModel({_js(pdb)}, "pdb");
-  const plddt = a => a.b >= 90 ? "#0053D6" : a.b >= 70 ? "#65CBF3" : a.b >= 50 ? "#FFDB13" : "#FF7D45";
-  v.setStyle({{}}, {{cartoon: {{colorfunc: plddt}}}});
-  v.addStyle({{resi: {pos}}}, {{stick: {{colorscheme: "magentaCarbon", radius: 0.28}}}});
-  v.addStyle({{resi: {pos}, atom: "CA"}}, {{sphere: {{color: "#d6008f", radius: 1.1}}}});
-  v.addLabel({_js(label)}, {{backgroundColor: "#222", backgroundOpacity: 0.85, fontColor: "white",
-             fontSize: 13, inFront: true, showBackground: true}}, {{resi: {pos}, atom: "CA"}});
-  v.zoomTo({{within: {{distance: 18, sel: {{resi: {pos}}}}}}});
-  v.render();
-</script>"""
+    from . import structure3d
+
+    _ = height
+    return structure3d.render_structure_html(
+        pdb,
+        pos,
+        label,
+        script_src="https://cdn.jsdelivr.net/npm/3dmol@2.4.2/build/3Dmol-min.js",
+        uniprot_entry=uniprot_entry,
+        gene=gene,
+        af_entry_id=af_entry_id,
+        structural_3d_note=structural_3d_note,
+        lang="en",
+        standalone=True,
+    )
 
 
 def lollipop(
@@ -749,12 +757,33 @@ def _structure(res: PredictionResult, r: pd.Series) -> None:
         with st.spinner("Loading AlphaFold structure…"):
             pdb = fetch_text(af["pdb_url"])
         if pdb:
-            st.iframe(structure_html(pdb, pos, str(_val(r["protein_change"], pos)), 430), height=440)
-            m3d = protein.structure_metrics_at(pdb, pos, res.uniprot.get(acc))
+            entry = res.uniprot.get(acc)
+            m3d = protein.structure_metrics_at(pdb, pos, entry)
+            lbl = str(_val(r["protein_change"], pos))
+            gene = str(_val(r["gene"], "") or "")
+            entry_id = str(af.get("entry_id") or "")
+            page = structure_html(
+                pdb,
+                pos,
+                lbl,
+                600,
+                uniprot_entry=entry,
+                gene=gene,
+                af_entry_id=entry_id,
+                structural_3d_note=str(m3d.get("structural_3d") or ""),
+            )
+            st.iframe(page, height=620)
             extra = f" · **3D:** {m3d['structural_3d']}" if m3d.get("structural_3d") else ""
             st.caption(
-                f"AlphaFold model {af.get('entry_id')} (wild type), coloured by confidence: "
-                f"🟦 very high · 🩵 confident · 🟨 low · 🟧 very low. Magenta = mutated residue.{extra}"
+                f"AlphaFold {entry_id} (wild type) · default pLDDT > 65 and UniProt structural motifs. "
+                f"Magenta = mutated residue.{extra}"
+            )
+            fname = f"{gene or acc}_{lbl}_3D.html".replace(" ", "_").replace("/", "-")
+            st.download_button(
+                "Download standalone 3D viewer (.html)",
+                data=page.encode("utf-8"),
+                file_name=fname,
+                mime="text/html",
             )
     else:
         st.info("No AlphaFold structure mapped to this residue.")

@@ -403,3 +403,71 @@ def test_v26_options_and_detail_rendering(app):
     assert any("buried core (20 contacts <= 10 Å)" in x for x in texts)
     assert any("⚠" in x and "same codon" in x for x in texts)
     w.close()
+
+
+def test_detached_structure_window_and_motif_page(app, tmp_path):
+    from missensexplorer.gui.window import MainWindow, StructureWindow
+
+    i18n.set_language("es")
+    w = MainWindow()
+    w.tmp_dir = tmp_path
+    pdb_url = "https://example.test/AF-P15056-F1.pdb"
+    pdb = "\n".join(
+        [
+            "ATOM      1  CA  VAL A 600      10.000   0.000   0.000  1.00 95.00           C  ",
+            "ATOM      2  CA  ASP A 594      13.200   0.000   0.000  1.00 96.00           C  ",
+            "ATOM      3  CA  MET A   1      50.000   0.000   0.000  1.00 40.00           C  ",
+            "END",
+        ]
+    )
+    w.pdb_cache[pdb_url] = pdb
+    row = {
+        "input": "BRAF V600E",
+        "gene": "BRAF",
+        "protein_change": "V600E",
+        "protein_position": 600,
+        "uniprot": "P15056",
+        "plddt": 95.0,
+        "consequence": "missense_variant",
+        "prediction": "Likely damaging",
+        "effect_score": 0.99,
+        "clinvar": "",
+    }
+    res = PredictionResult(
+        table=pd.DataFrame([row], columns=COLUMNS),
+        errors=pd.DataFrame(columns=["input", "source", "error"]),
+        assembly="GRCh38",
+        stats={"inputs": 1, "rows": 1, "likely_damaging": 1, "errors": 0, "seconds": 0.1},
+        alphafold={"P15056": {"available": True, "entry_id": "AF-P15056-F1", "pdb_url": pdb_url}},
+        uniprot={
+            "P15056": {
+                "accession": "P15056",
+                "name": "B-Raf",
+                "length": 766,
+                "features": [
+                    {"type": "Domain", "start": 457, "end": 717, "description": "Protein kinase"},
+                    {"type": "Active site", "start": 594, "end": 594, "description": "Proton acceptor"},
+                ],
+            }
+        },
+    )
+    w.show_result(res)
+    w.select_index(0)
+    # Main window stays focused on results (lollipop + sequence tabs), with a dedicated button for the 3D window
+    assert w.tabs.count() == 2
+    assert not w.open_3d_btn.isHidden()
+    built = w._build_structure_html(standalone=True)
+    assert built is not None
+    title, page = built
+    assert "BRAF V600E" in title
+    assert "Protein kinase" in page
+    assert "Proton acceptor" in page
+    assert "Mostrar toda la proteína" in page
+    assert "Solo pLDDT > 65" in page
+    assert 'id="motif-popup"' in page
+
+    sw = StructureWindow()
+    sw.show_page(title, page, tmp_path, activate=False)
+    assert "BRAF V600E" in sw.windowTitle()
+    sw.close()
+    w.close()

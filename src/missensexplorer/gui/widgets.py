@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import html
-import json
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from PySide6.QtCore import (
     Property,
@@ -848,44 +847,39 @@ def ensure_3dmol(tmp_dir: Path) -> bool:
     return True
 
 
-def _js(value: object) -> str:
-    """JSON for inline <script>: '</' must not appear, or the text could close the script tag."""
-    return json.dumps(value).replace("</", "<\\/")
-
-
-def structure_page(pdb: str, pos: int, label_text: str) -> str:
-    """Return the HTML page that shows ``pdb`` with 3Dmol.js, coloured by pLDDT, residue ``pos`` labelled.
+def structure_page(
+    pdb: str,
+    pos: int,
+    label_text: str,
+    *,
+    uniprot_entry: dict[str, Any] | None = None,
+    gene: str = "",
+    af_entry_id: str = "",
+    structural_3d_note: str = "",
+    standalone: bool = False,
+) -> str:
+    """Return the cinematic 3Dmol.js HTML page showing ``pdb`` with UniProt motifs and pLDDT > 80 filter.
 
     The page loads ``3Dmol-2.4.2-min.js`` from its own folder (see :func:`ensure_3dmol`).
     """
-    return f"""<!doctype html><html><head><meta charset="utf-8">
-<style>html,body{{margin:0;height:100%;background:#fff;overflow:hidden;font-family:Helvetica Neue,Helvetica,Arial}}
-#mol{{position:absolute;inset:0}}
-#legend{{position:absolute;left:12px;bottom:10px;font-size:11px;color:{th.INK_2};background:rgba(255,255,255,.9);
-padding:6px 9px;border-radius:8px;border:1px solid {th.BORDER}}}
-#legend i{{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px -1px 8px}}
-#legend i:first-child{{margin-left:0}}</style>
-<script src="{THREEDMOL_FILE}"></script></head>
-<body><div id="mol"></div>
-<div id="legend">pLDDT {"".join(f'<i style="background:{c}"></i>{lbl}' for _, c, lbl in th.PLDDT_COLORS)}
-<i style="background:{th.ACCENT};border-radius:50%"></i>{html.escape(label_text)}</div>
-<script>
-  const v = $3Dmol.createViewer(document.getElementById("mol"), {{backgroundColor: "white"}});
-  v.addModel({_js(pdb)}, "pdb");
-  const plddt = a => a.b >= 90 ? "#0053D6" : a.b >= 70 ? "#65CBF3" : a.b >= 50 ? "#FFDB13" : "#FF7D45";
-  v.setStyle({{}}, {{cartoon: {{colorfunc: plddt}}}});
-  v.addStyle({{resi: {pos}}}, {{stick: {{color: "{th.ACCENT}", radius: 0.28}}}});
-  v.addStyle({{resi: {pos}, atom: "CA"}}, {{sphere: {{color: "{th.ACCENT}", radius: 1.15}}}});
-  v.addLabel({_js(label_text)}, {{backgroundColor: "{th.PETROL_900}", backgroundOpacity: 0.92,
-      fontColor: "white", fontSize: 13, inFront: true, showBackground: true, borderRadius: 6}},
-      {{resi: {pos}, atom: "CA"}});
-  v.zoomTo({{within: {{distance: 18, sel: {{resi: {pos}}}}}}});
-  v.render();
-  v.spin(false);
-</script></body></html>"""
+    from .. import structure3d
+    from . import i18n as _i18n
+
+    return structure3d.render_structure_html(
+        pdb,
+        pos,
+        label_text,
+        script_src=THREEDMOL_FILE,
+        uniprot_entry=uniprot_entry,
+        gene=gene,
+        af_entry_id=af_entry_id,
+        structural_3d_note=structural_3d_note,
+        lang=_i18n.LANG,
+        standalone=standalone,
+    )
 
 
-def make_web_view() -> QWebEngineView | None:
+def make_web_view(*, dark: bool = True) -> QWebEngineView | None:
     """QWebEngineView for local pages (3Dmol.js and the PDB are fetched by Python), or None."""
     import os
 
@@ -903,13 +897,13 @@ def make_web_view() -> QWebEngineView | None:
     s = view.settings()
     s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
     s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
-    view.page().setBackgroundColor(QColor(th.WHITE))
+    view.page().setBackgroundColor(QColor("#090E1A" if dark else th.WHITE))
     return view
 
 
-def load_page(view: QWebEngineView, page: str, tmp_dir: Path) -> None:
-    """Write ``page`` to ``tmp_dir/structure.html`` and show it in ``view`` (next to the cached 3Dmol.js)."""
+def load_page(view: QWebEngineView, page: str, tmp_dir: Path, filename: str = "structure.html") -> None:
+    """Write ``page`` to ``tmp_dir/<filename>`` and show it in ``view`` (next to the cached 3Dmol.js)."""
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    f = tmp_dir / "structure.html"
+    f = tmp_dir / filename
     f.write_text(page, encoding="utf-8")
     view.setUrl(QUrl.fromLocalFile(str(f)))

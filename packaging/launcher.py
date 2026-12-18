@@ -50,7 +50,8 @@ def smoke(out: str) -> int:
     probe = "[typeof $3Dmol, document.querySelectorAll('canvas').length].join('|')"
 
     def finish():
-        w.grab().save(out)
+        target = w.structure_win if (w.structure_win is not None and w.structure_win.isVisible()) else w
+        target.grab().save(out)
         app.quit()
 
     def js(result):  # the structure and 3Dmol.js are downloaded first: ask again for up to a minute
@@ -65,16 +66,17 @@ def smoke(out: str) -> int:
             state["code"] = 3 if r.startswith("object|") else 4
             QTimer.singleShot(500, finish)
         else:
-            QTimer.singleShot(1000, lambda: w.web.page().runJavaScript(probe, 0, js))
+            QTimer.singleShot(1000, lambda: w.structure_win.web.page().runJavaScript(probe, 0, js))
 
     def poll():
         state["ticks"] += 1
         if w.thread is None and w.res is not None and state["ticks"] > 40:
             say("rows:", w.proxy.rowCount(), "prediction:", w.res.table["prediction"].tolist())
-            if w.web is None:
+            w._open_3d_window()
+            if w.structure_win is None or w.structure_win.web is None:
                 state["code"] = 2
                 return finish()
-            w.web.page().runJavaScript(probe, 0, js)
+            w.structure_win.web.page().runJavaScript(probe, 0, js)
         elif state["ticks"] > 600:
             say("timeout")
             finish()

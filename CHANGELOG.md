@@ -3,6 +3,16 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.6.1] — 2026-12-18
+
+### Added
+- Detached cinematic 3D structural motif studio (`StructureWindow` and `src/missensexplorer/structure3d.py`):
+  - Dedicated resizable 3D window launched via "Open 3D structure" in the desktop app (leaving the main window 100% focused on variant results, lollipop plot and mutant protein sequence), plus standalone HTML download in the Streamlit web app.
+  - Defaults to structured AlphaFold regions (`pLDDT > 65`) to remove disordered-tail noise, with a one-click toggle to show the full protein.
+  - Colour-codes real UniProt structural domains, motifs, zinc fingers, DNA-binding regions and grouped catalytic/ligand binding pockets (reading UniProt ligand names and excluding noisy single-residue PTMs).
+  - Clicking any motif (in the legend or directly on the 3D fold) renders the remaining protein in a translucent white-glass silhouette (`ghostModel`), draws a 3D dashed distance guide to the mutated residue, and opens an interactive detail popup showing motif role, mutation impact, pLDDT confidence bar, overlapping UniProt experimental mutagenesis and natural variants, and zoom controls.
+  - Fixed translucent molecular surface toggle (`Surface`) to render a clearly visible white-pearl VDW surface over the structured fold, plus native PNG export.
+
 ## [2.6.0] — 2026-12-18
 
 ### Fixed
