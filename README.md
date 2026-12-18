@@ -19,7 +19,7 @@ MissensExplorer maps each variant to MANE Select (and optionally **MANE Plus Cli
 | **Splicing, NMD & MNV safety** | `SpliceAI ≥ 0.2/0.5` missense override; germline exon-level **PVS1 / 50-bp NMD**; **single-codon MNVs** (`BRAF V600K`) + **same-codon phasing alerts**; **MANE Plus Clinical** | Rescues **14 P/LP** variants in ClinGen eRepo and **6 pathogenic** in ClinVar (rare decisive accuracy **97.5%**) |
 | **3D mechanism & MTB triage** | Detached 3D AlphaFold studio (`pLDDT > 65` default, grouped UniProt motifs, translucent white protein silhouette, mutagenesis popups, `--structure-3d`) + **somatic ClinGen/CGC/VICC** (`OM1`, CHIP cautions) | Connects ACMG/VICC evidence directly to 3D burial, catalytic/binding pockets and mutant FASTA in one click |
 
-See the wiki for **[6 worked Clinical & Molecular Tumor Board Case Studies](https://github.com/juvenalyosa/missensexplorer/wiki/Clinical-and-MTB-Case-Studies)**, the **[3D Structural Motif Studio guide](https://github.com/juvenalyosa/missensexplorer/wiki/3D-Structural-Motif-Studio)**, and **[VCEP & Open-Licence Modes](https://github.com/juvenalyosa/missensexplorer/wiki/VCEP-and-Open-Licence-Modes)**.
+See the wiki for **[20 worked Clinical & Molecular Tumor Board Case Studies](https://github.com/juvenalyosa/missensexplorer/wiki/Clinical-and-MTB-Case-Studies)**, the **[3D Structural Motif Studio guide](https://github.com/juvenalyosa/missensexplorer/wiki/3D-Structural-Motif-Studio)**, and **[VCEP & Open-Licence Modes](https://github.com/juvenalyosa/missensexplorer/wiki/VCEP-and-Open-Licence-Modes)**.
 
 ## Download and install (no Python needed)
 
