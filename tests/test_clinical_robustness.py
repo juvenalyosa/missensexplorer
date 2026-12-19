@@ -279,10 +279,38 @@ def test_open_licence_mode_omits_noncommercial_predictors(monkeypatch):
     assert P.pd.isna(r["revel"])
     assert P.pd.isna(r["cadd_phred"])
     assert P.pd.isna(r["spliceai_max"])
+    assert P.pd.isna(r["spliceai_effect"])
+    assert P.pd.isna(r["cosmic"])
+    assert P.pd.isna(r["sift"])
+    assert P.pd.isna(r["sift_score"])
+    assert P.pd.isna(r["polyphen"])
+    assert P.pd.isna(r["polyphen_score"])
     assert P.pd.isna(r["score_with_frequency"])
     assert r["prediction"] == "Likely damaging"
     assert "open-licence AlphaMissense" in r["prediction_basis"]
+    assert "SIFT" not in r["prediction_basis"]
+    assert "PolyPhen" not in r["prediction_basis"]
     assert "AlphaMissense" in r["acmg_pp3_bp4"]
+
+    # Run provenance must include CC BY 4.0 / ODbL attributions and record open-licence status
+    from missensexplorer.report import run_info
+
+    info_map = dict(zip(run_info(res)["item"], run_info(res)["value"], strict=True))
+    assert "CC BY 4.0" in info_map["attribution: AlphaMissense"]
+    assert "CC BY 4.0" in info_map["attribution: AlphaFold DB"]
+    assert "CC BY 4.0" in info_map["attribution: UniProtKB"]
+    assert "ODbL 1.0" in info_map["attribution: cancerhotspots.org"]
+    assert "open-licence mode active" in info_map["attribution: third-party terms"]
+
+    # NCBI E-utilities helper attaches tool, email and optional API key
+    from missensexplorer import clinvar as cv
+
+    monkeypatch.setenv("MISSENSEXPLORER_NCBI_EMAIL", "test@example.org")
+    monkeypatch.setenv("NCBI_API_KEY", "dummy-key")
+    nc = cv._ncbi_params({"db": "clinvar"})
+    assert nc["tool"] == "missensexplorer"
+    assert nc["email"] == "test@example.org"
+    assert nc["api_key"] == "dummy-key"
 
     # BP4 withheld clearly when SpliceAI is omitted in open-licence mode
     text, pts = acmg.computational({"alphamissense": 0.05}, "alphamissense", open_licence=True)

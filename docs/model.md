@@ -515,11 +515,11 @@ the one needed:
   0.314 → **0.760**), exact strength where panels applied PP3 rises from 16.9% to **81.7%**, and
   spurious `VUS -> LP` shifts drop from 425 to **65**
   ([v26_modes_validation.md](../benchmarks/results/v26_modes_validation.md)).
-- **Commercial-safe mode (`--open-licence`).** Because REVEL, CADD and SpliceAI restrict commercial
-  use, `--open-licence` omits them and uses AlphaMissense (CC BY 4.0) with ClinGen's published
-  AlphaMissense thresholds (Bergquist et al. 2025) and EVE/popEVE only (held-out ClinVar AUC 0.964;
-  ProteinGym Spearman **0.453**, still ahead of REVEL 0.419 and MetaRNN 0.431). BP4 is withheld
-  unless splicing is checked separately.
+- **Commercial-safe mode (`--open-licence`).** Because REVEL, CADD, SpliceAI, COSMIC, SIFT and
+  PolyPhen-2 carry commercial-use restrictions, `--open-licence` omits all six and uses
+  AlphaMissense (CC BY 4.0) with ClinGen's published AlphaMissense thresholds (Bergquist et al. 2025)
+  and EVE/popEVE only (held-out ClinVar AUC 0.964; ProteinGym Spearman **0.453**, still ahead of
+  REVEL 0.419 and MetaRNN 0.431). BP4 is withheld unless splicing is checked separately.
 
 **Using it.**
 - **Not published by ClinGen.** The calibration follows ClinGen's method on ClinGen's data, but it is

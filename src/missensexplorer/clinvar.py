@@ -8,6 +8,7 @@ the somatic OS1/OM4, see oncogenicity.py).
 from __future__ import annotations
 
 import logging
+import os
 import re
 import time
 from collections.abc import Iterable
@@ -20,6 +21,23 @@ log = logging.getLogger(__name__)
 
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
 ESEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+NCBI_TOOL = "missensexplorer"
+DEFAULT_NCBI_EMAIL = "juvenal.yosa@unisimon.edu.co"
+
+
+def _ncbi_params(extra: dict[str, Any]) -> dict[str, Any]:
+    """Attach NCBI E-utilities identification (tool, email, optional API key)."""
+    params: dict[str, Any] = {
+        **extra,
+        "tool": NCBI_TOOL,
+        "email": os.environ.get("MISSENSEXPLORER_NCBI_EMAIL") or os.environ.get("NCBI_EMAIL") or DEFAULT_NCBI_EMAIL,
+    }
+    api_key = os.environ.get("NCBI_API_KEY")
+    if api_key:
+        params["api_key"] = api_key
+    return params
+
+
 PATHOGENIC_FILTER = "(clinsig_pathogenic[prop] OR clinsig_likely_pathogenic[prop])"
 ONCOGENICITY_FILTER = "oncogenicity_classification[prop]"  # any oncogenicity classification
 WINDOWS_PER_SEARCH = 25
@@ -102,7 +120,7 @@ def fetch(
             r = http.request(
                 "POST",
                 EUTILS,
-                data={"db": "clinvar", "id": ",".join(uid), "retmode": "json", "tool": "missensexplorer"},
+                data=_ncbi_params({"db": "clinvar", "id": ",".join(uid), "retmode": "json"}),
             )
             if r.status_code != 200:
                 raise ApiError(f"HTTP {r.status_code}", r.status_code)
@@ -248,13 +266,14 @@ def _search(
             r = http.request(
                 "POST",
                 ESEARCH,
-                data={
-                    "db": "clinvar",
-                    "term": f"({term}) AND {term_filter}",
-                    "retmode": "json",
-                    "retmax": 10000,
-                    "tool": "missensexplorer",
-                },
+                data=_ncbi_params(
+                    {
+                        "db": "clinvar",
+                        "term": f"({term}) AND {term_filter}",
+                        "retmode": "json",
+                        "retmax": 10000,
+                    }
+                ),
             )
             if r.status_code != 200:
                 raise ApiError(f"HTTP {r.status_code}", r.status_code)

@@ -111,8 +111,8 @@ with st.sidebar:
     open_licence = st.toggle(
         "Open-licence mode (commercial-safe)",
         False,
-        help="Omit non-commercial predictors (REVEL, CADD, SpliceAI) and use only open-licence AlphaMissense "
-        "(CC BY 4.0) and EVE/popEVE.",
+        help="Omit non-commercial/restricted annotations (REVEL, CADD, SpliceAI, COSMIC, SIFT, PolyPhen-2) "
+        "and use only open-licence AlphaMissense (CC BY 4.0) and EVE/popEVE.",
     )
     structure_3d = st.toggle(
         "3D structural metrics (AlphaFold PDB)",

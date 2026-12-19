@@ -103,8 +103,8 @@ def _predict_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--open-licence",
         action="store_true",
-        help="commercial-safe mode: omit non-commercial predictors (REVEL, CADD, SpliceAI) and use only "
-        "open-licence AlphaMissense (CC BY 4.0) and EVE/popEVE",
+        help="commercial-safe mode: omit non-commercial/restricted annotations (REVEL, CADD, SpliceAI, "
+        "COSMIC, SIFT, PolyPhen-2) and use only open-licence AlphaMissense (CC BY 4.0) and EVE/popEVE",
     )
     p.add_argument(
         "--structure-3d",

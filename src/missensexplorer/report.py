@@ -182,6 +182,31 @@ def run_info(res: PredictionResult) -> pd.DataFrame:
         rows.append((f"missense model: {k}", v))
     for w in res.warnings:
         rows.append(("warning", w))
+    open_mode = bool((run.get("options") or {}).get("open_licence"))
+    rows.extend(
+        [
+            ("licence: MissensExplorer", "GPL-3.0 (research & decision-support use only; not a diagnostic classifier)"),
+            ("attribution: AlphaMissense", "CC BY 4.0 — Cheng et al., Science 2023"),
+            ("attribution: AlphaFold DB", "CC BY 4.0 — Jumper et al., Nature 2021; Varadi et al., NAR 2024"),
+            ("attribution: UniProtKB", "CC BY 4.0 — The UniProt Consortium"),
+            (
+                "attribution: open datasets",
+                "gnomAD v4, ClinGen CSpec, CIViC, IntOGen (CC0 1.0); ClinVar/NCBI (public domain); "
+                "EVE/popEVE (MIT/CC BY 4.0)",
+            ),
+            (
+                "attribution: cancerhotspots.org",
+                "ODC ODbL 1.0 — Memorial Sloan Kettering Cancer Center (Chang et al., Cancer Discov 2018)",
+            ),
+            (
+                "attribution: third-party terms",
+                "open-licence mode active (REVEL, CADD, SpliceAI, COSMIC, SIFT and PolyPhen-2 omitted)"
+                if open_mode
+                else "REVEL, CADD, SpliceAI, COSMIC, SIFT and PolyPhen-2 restrict commercial use; "
+                "enable --open-licence for commercial-safe mode",
+            ),
+        ]
+    )
     return pd.DataFrame([(k, "" if v is None else str(v)) for k, v in rows], columns=["item", "value"])
 
 

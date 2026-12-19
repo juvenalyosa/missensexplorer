@@ -196,8 +196,9 @@ class PredictOptions:
             (ClinGen's AlphaMissense intervals, Bergquist et al. 2025)
         apply_vcep: apply ClinGen expert-panel (VCEP) rules and PP3/BP4 caps directly to ACMG criteria
             (encoded rules for the 10 largest panels; CSpec exclusions and caps across all 138 covered genes)
-        open_licence: commercial-safe mode: omit non-commercial predictors (REVEL, CADD, SpliceAI) and use
-            only open-licence AlphaMissense (CC BY 4.0) and EVE/popEVE
+        open_licence: commercial-safe mode: omit non-commercial/restricted annotations (REVEL, CADD,
+            SpliceAI, COSMIC, SIFT, PolyPhen-2) and use only open-licence AlphaMissense (CC BY 4.0) and
+            EVE/popEVE
         structure_3d: download AlphaFold PDB coordinates and compute 3D residue burial and proximity to
             UniProt functional sites (<= 8 A)
         mane_plus_clinical: also report MANE Plus Clinical transcripts alongside MANE Select (recovers
@@ -433,6 +434,21 @@ def _str(x: Any) -> str | None:
 
 
 MODERN = ("AlphaMissense", "REVEL", "EVE", "CADD")
+# Columns omitted in --open-licence (commercial-safe) mode:
+# - REVEL, CADD, SpliceAI: non-commercial academic licences
+# - COSMIC: Sanger/QIAGEN requires a commercial/clinical licence
+# - SIFT, PolyPhen-2: academic-free; commercial use requires permission/licence
+OPEN_LICENCE_OMIT_COLUMNS = (
+    "revel",
+    "cadd_phred",
+    "spliceai_max",
+    "spliceai_effect",
+    "cosmic",
+    "sift",
+    "sift_score",
+    "polyphen",
+    "polyphen_score",
+)
 
 
 def _modern_present(row: Row) -> bool:
@@ -490,8 +506,8 @@ def classify(row: Row, terms: set[str], *, open_licence: bool = False) -> tuple[
     Args:
         row: a pipeline row or a results-table row (NaN counts as missing).
         terms: the row's VEP consequence terms.
-        open_licence: True in commercial-safe mode (REVEL, CADD and SpliceAI omitted; uses AlphaMissense
-            and EVE/popEVE only).
+        open_licence: True in commercial-safe mode (REVEL, CADD, SpliceAI, COSMIC, SIFT and PolyPhen-2
+            omitted; uses AlphaMissense and EVE/popEVE only).
 
     Returns:
         The label (see :func:`prediction_status` for how labels are grouped), the effect score (None when
@@ -561,7 +577,7 @@ def _classify_missense(row: Row, sp: float | None, *, open_licence: bool = False
     a moderate SpliceAI signal (>= 0.2) prevents a ``Likely benign`` call.
     """
     if open_licence:
-        open_row = {k: v for k, v in row.items() if k not in ("revel", "cadd_phred", "spliceai_max")}
+        open_row = {k: v for k, v in row.items() if k not in OPEN_LICENCE_OMIT_COLUMNS}
         dmg, ben, detail = _votes(open_row)
         basis = "; ".join(detail)
         am = _num(open_row.get("alphamissense"))
@@ -1771,7 +1787,7 @@ def _build_rows(
             if (v.kind, v.query) in no_predictors:
                 notes.append("predictors unavailable (service error; run again to retry)")
             if ctx.opt.open_licence:
-                for col in ("revel", "cadd_phred", "spliceai_max"):
+                for col in OPEN_LICENCE_OMIT_COLUMNS:
                     r[col] = None
             r["notes"] = "; ".join(notes) or None
         rows.extend(vrows)

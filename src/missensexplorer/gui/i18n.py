@@ -89,9 +89,10 @@ S: dict[str, tuple[str, str]] = {
     ),
     "opt_open_licence": ("Modo licencia abierta (uso comercial)", "Open-licence mode (commercial-safe)"),
     "opt_open_licence_tip": (
-        "Omite predictores no comerciales (REVEL, CADD, SpliceAI) y usa solo AlphaMissense (CC BY 4.0) y EVE/popEVE.",
-        "Omits non-commercial predictors (REVEL, CADD, SpliceAI) and uses only open-licence AlphaMissense (CC BY 4.0) "
-        "and EVE/popEVE.",
+        "Omite anotaciones con restricción comercial (REVEL, CADD, SpliceAI, COSMIC, SIFT, PolyPhen-2) y usa solo "
+        "AlphaMissense (CC BY 4.0) y EVE/popEVE.",
+        "Omits commercially restricted annotations (REVEL, CADD, SpliceAI, COSMIC, SIFT, PolyPhen-2) and uses only "
+        "open-licence AlphaMissense (CC BY 4.0) and EVE/popEVE.",
     ),
     "opt_structure_3d": ("Métricas estructurales 3D (AlphaFold)", "3D structural metrics (AlphaFold)"),
     "opt_structure_3d_tip": (
@@ -395,14 +396,26 @@ S: dict[str, tuple[str, str]] = {
     ),
     "failed": ("El análisis falló", "Analysis failed"),
     "about": (
-        "<b>MissensExplorer {v}</b><br>Predice cómo las variantes de ADN cambian la proteína humana.<br><br>"
-        "Datos: Ensembl VEP, AlphaMissense, REVEL, CADD, EVE/popEVE, SpliceAI, SIFT, PolyPhen-2, UniProt, "
-        "AlphaFold DB, ClinVar y gnomAD.<br><br>Universidad Simón Bolívar · Escuela Nacional del Deporte<br><br>"
-        "<i>Solo para investigación.</i>",
-        "<b>MissensExplorer {v}</b><br>Predicts how DNA variants change the human protein.<br><br>"
-        "Data: Ensembl VEP, AlphaMissense, REVEL, CADD, EVE/popEVE, SpliceAI, SIFT, PolyPhen-2, UniProt, "
-        "AlphaFold DB, ClinVar and gnomAD.<br><br>Universidad Simón Bolívar · Escuela Nacional del Deporte<br><br>"
-        "<i>Research use only.</i>",
+        "<b>MissensExplorer {v}</b> (GPL-3.0)<br>Predice cómo las variantes de ADN cambian la proteína humana.<br><br>"
+        "<b>Fuentes y licencias:</b><br>"
+        "• AlphaMissense (CC BY 4.0, Cheng et al. 2023) · AlphaFold DB (CC BY 4.0, Jumper et al. 2021; "
+        "Varadi et al. 2024) · UniProtKB (CC BY 4.0)<br>"
+        "• gnomAD v4, ClinGen CSpec, CIViC e IntOGen (CC0 1.0) · ClinVar/NCBI (dominio público) · "
+        "EVE/popEVE (MIT/CC BY 4.0) · cancerhotspots.org (ODbL 1.0, MSKCC)<br>"
+        "• REVEL, CADD, SpliceAI, COSMIC, SIFT y PolyPhen-2 restringen el uso comercial "
+        "(active <i>Modo licencia abierta</i> para omitirlos).<br><br>"
+        "Universidad Simón Bolívar · Escuela Nacional del Deporte<br><br>"
+        "<i>Solo para investigación y apoyo a la decisión; no sustituye el diagnóstico clínico.</i>",
+        "<b>MissensExplorer {v}</b> (GPL-3.0)<br>Predicts how DNA variants change the human protein.<br><br>"
+        "<b>Data sources &amp; licences:</b><br>"
+        "• AlphaMissense (CC BY 4.0, Cheng et al. 2023) · AlphaFold DB (CC BY 4.0, Jumper et al. 2021; "
+        "Varadi et al. 2024) · UniProtKB (CC BY 4.0)<br>"
+        "• gnomAD v4, ClinGen CSpec, CIViC &amp; IntOGen (CC0 1.0) · ClinVar/NCBI (public domain) · "
+        "EVE/popEVE (MIT/CC BY 4.0) · cancerhotspots.org (ODbL 1.0, MSKCC)<br>"
+        "• REVEL, CADD, SpliceAI, COSMIC, SIFT and PolyPhen-2 restrict commercial use "
+        "(enable <i>Open-licence mode</i> to omit them).<br><br>"
+        "Universidad Simón Bolívar · Escuela Nacional del Deporte<br><br>"
+        "<i>Research and decision-support use only; not an autonomous clinical diagnostic classifier.</i>",
     ),
     "formats_html": (
         "<table cellpadding='5'>"

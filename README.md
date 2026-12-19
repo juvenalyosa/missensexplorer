@@ -15,7 +15,7 @@ MissensExplorer maps each variant to MANE Select (and optionally **MANE Plus Cli
 | Workflow need | MissensExplorer 2.6 capability | Validated impact |
 |---|---|---|
 | **Gene-specific ClinGen VCEP rules** | `--apply-vcep` executes encoded rules of the 10 largest panels + CSpec missense exclusions & strength caps across **138 genes (127 specs)** | Exact PP3/BP4 agreement on 6,310 eRepo cases rises **23.6% → 78.3%** ($\kappa$ 0.314 → **0.760**); spurious `VUS → LP` shifts drop **−85%** (425 → 65) |
-| **Commercial / hospital licensing** | `--open-licence` omits REVEL, CADD and SpliceAI; uses **AlphaMissense (CC BY 4.0) + EVE/popEVE** only | Held-out ClinVar AUC **0.964** (rare **0.953**); ProteinGym DMS Spearman **0.453** (ahead of REVEL 0.419) |
+| **Commercial / hospital licensing** | `--open-licence` omits REVEL, CADD, SpliceAI, COSMIC, SIFT and PolyPhen-2; uses **AlphaMissense (CC BY 4.0) + EVE/popEVE** only | Held-out ClinVar AUC **0.964** (rare **0.953**); ProteinGym DMS Spearman **0.453** (ahead of REVEL 0.419) |
 | **Splicing, NMD & MNV safety** | `SpliceAI ≥ 0.2/0.5` missense override; germline exon-level **PVS1 / 50-bp NMD**; **single-codon MNVs** (`BRAF V600K`) + **same-codon phasing alerts**; **MANE Plus Clinical** | Rescues **14 P/LP** variants in ClinGen eRepo and **6 pathogenic** in ClinVar (rare decisive accuracy **97.5%**) |
 | **3D mechanism & MTB triage** | Detached 3D AlphaFold studio (`pLDDT > 65` default, grouped UniProt motifs, translucent white protein silhouette, mutagenesis popups, `--structure-3d`) + **somatic ClinGen/CGC/VICC** (`OM1`, CHIP cautions) | Connects ACMG/VICC evidence directly to 3D burial, catalytic/binding pockets and mutant FASTA in one click |
 
@@ -171,7 +171,7 @@ Useful flags:
 | `--common-af AF` | gnomAD grpmax at which damaging/uncertain calls become benign (default `0.05` = BA1; `0` = off) |
 | `--acmg-source revel` | PP3/BP4 from REVEL with ClinGen's published thresholds, instead of the model score (`alphamissense` uses Bergquist et al. 2025) |
 | `--apply-vcep` | apply ClinGen expert-panel (VCEP) rules and PP3/BP4 strength caps directly to ACMG criteria (138 covered genes; 78.3% exact strength agreement across 48 eRepo panels vs. 23.6% generic) |
-| `--open-licence` | commercial-safe mode: omit non-commercial REVEL, CADD and SpliceAI; use open-licence AlphaMissense (CC BY 4.0) and EVE/popEVE only |
+| `--open-licence` | commercial-safe mode: omit commercially restricted annotations (REVEL, CADD, SpliceAI, COSMIC, SIFT, PolyPhen-2) and use open-licence AlphaMissense (CC BY 4.0) and EVE/popEVE only |
 | `--structure-3d` | download AlphaFold PDB coordinates and compute 3D residue burial and proximity (≤ 8 Å) to UniProt functional sites (`structural_3d`) |
 | `--mane-plus-clinical` | also report MANE Plus Clinical transcripts alongside MANE Select (e.g. *CDKN2A* p14ARF and p16INK4a) |
 | `--no-gnomad-check` | do not ask gnomAD about variants without a frequency in Ensembl's data (faster; no PM2) |
@@ -444,16 +444,24 @@ specifications: ClinGen Criteria Specification Registry (CSpec).
 
 ### Licences of the data
 
-MissensExplorer itself is GPL-3.0. Some of the scores it fetches are not free for every use:
+MissensExplorer itself is GPL-3.0. Some of the annotations it fetches are not free for every use:
 
-- **REVEL, CADD and SpliceAI** scores are for non-commercial use only (as stated in Ensembl VEP's
-  plugin documentation and by their providers). Commercial users need a licence from the providers
-  or must leave them out.
-- **AlphaMissense** predictions are CC BY 4.0 (cite Cheng et al., 2023). **CIViC**, **IntOGen** and
-  ClinGen's data (including the CSpec specifications) are CC0; **UniProt** and **MONDO** are CC BY 4.0.
-- **cancerhotspots.org** states no licence for its data; the app reads it at run time and does not
-  redistribute it.
-- The benchmark scripts' full per-variant tables contain these third-party scores and stay local; the
+- **REVEL, CADD, SpliceAI, COSMIC, SIFT and PolyPhen-2** carry non-commercial or commercial-licensing
+  restrictions (REVEL, CADD and SpliceAI are non-commercial only; COSMIC is licensed commercially
+  through QIAGEN; SIFT and PolyPhen-2 require permission/licence for commercial use). Commercial
+  users should obtain licences from the respective providers or run with `--open-licence`, which
+  omits all six from queries, scoring and exported tables.
+- **AlphaMissense** predictions (Cheng et al., 2023), **AlphaFold DB** structures (Jumper et al.,
+  2021; Varadi et al., 2024), **UniProtKB** and **MONDO** are **CC BY 4.0** (attribution required,
+  included automatically in Excel *Run info* exports and the desktop *About* dialog).
+- **gnomAD v4**, **CIViC**, **IntOGen** and **ClinGen** data (including CSpec specifications) are
+  **CC0 1.0**; **ClinVar / NCBI** data are public domain (NCBI E-utilities requests include `tool`
+  and `email`, and honour optional `NCBI_API_KEY` / `MISSENSEXPLORER_NCBI_EMAIL` environment
+  variables). **EVE / popEVE** are released under MIT / CC BY 4.0.
+- **cancerhotspots.org** (Memorial Sloan Kettering Cancer Center; Chang et al., 2018) is licensed
+  under the **ODC Open Database License (ODbL 1.0)**; the app queries it at run time with
+  attribution and does not redistribute a derivative database.
+- The benchmark scripts' full per-variant tables contain third-party scores and stay local; the
   repository keeps a redistributable subset (`benchmarks/results/public/`, written by
   `benchmarks/public_tables.py`, with a NOTICE).
 - **OncoKB** is not used: its terms do not allow clinical or commercial use without a licence.
