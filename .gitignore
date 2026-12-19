@@ -17,3 +17,4 @@ build/
 # benchmarks/results/public/ (benchmarks/public_tables.py).
 benchmarks/results/*.csv.gz
 benchmarks/results/*.csv
+docs/*.mp4

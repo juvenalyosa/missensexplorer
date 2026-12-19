@@ -3,6 +3,14 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.6.2] — 2026-12-19
+
+### Fixed
+- Commercial-safe `--open-licence` mode now omits **all** commercially restricted third-party annotations from Ensembl VEP outputs and voting (`REVEL`, `CADD`, `SpliceAI`, `COSMIC`, `SIFT` and `PolyPhen-2`), using strictly open-licence predictors (`AlphaMissense` CC BY 4.0 and `EVE`/`popEVE` MIT/CC BY 4.0).
+- Added explicit **CC BY 4.0**, **ODC ODbL 1.0** (`cancerhotspots.org` / MSKCC) and **CC0 1.0** data-source attributions and commercial-use notices to exported Excel `Run info` sheets (`report.run_info`), the desktop *Run information* dialog, and the bilingual *About MissensExplorer* dialog (`gui/i18n.py`).
+- NCBI E-utilities requests (`clinvar.py`) now send both `tool` and `email` (configurable via `MISSENSEXPLORER_NCBI_EMAIL` / `NCBI_EMAIL`, plus optional `NCBI_API_KEY`) in compliance with NCBI API policy.
+- Updated `README.md` and `docs/model.md` licensing documentation (including `cancerhotspots.org` ODbL 1.0 and AlphaFold DB CC BY 4.0 attributions).
+
 ## [2.6.1] — 2026-12-18
 
 ### Added
